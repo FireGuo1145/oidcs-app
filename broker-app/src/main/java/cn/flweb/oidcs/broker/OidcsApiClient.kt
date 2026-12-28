@@ -1,0 +1,427 @@
+package cn.flweb.oidcs.broker
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
+
+sealed class ExchangeAuthResult {
+    data class Authenticated(val account: BrokerAccount) : ExchangeAuthResult()
+    data class DeviceVerificationRequired(
+        val verificationToken: String,
+        val maskedEmail: String,
+    ) : ExchangeAuthResult()
+}
+
+data class SecurityStatus(
+    val newDeviceVerificationEnabled: Boolean,
+    val maskedEmail: String,
+)
+
+class OidcsApiException(val statusCode: Int, val errorCode: String, message: String) : IOException(message)
+
+class OidcsApiClient {
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .writeTimeout(20, TimeUnit.SECONDS)
+        .build()
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+        coerceInputValues = true
+    }
+
+    private val jsonMedia = "application/json; charset=utf-8".toMediaType()
+
+    suspend fun fetchBrokerConfig(serverUrl: String): BrokerConfig = withContext(Dispatchers.IO) {
+        val base = BrokerStore.normalizeServerUrl(serverUrl)
+        val req = Request.Builder().url("$base/api/broker/config").get().build()
+        val body = execute(req)
+        json.decodeFromString<BrokerConfig>(body)
+    }
+
+    suspend fun exchangeAuthCode(
+        serverUrl: String,
+        brokerClientId: String,
+        code: String,
+        redirectUri: String,
+        codeVerifier: String,
+        deviceFingerprint: String,
+        deviceName: String,
+    ): ExchangeAuthResult = withContext(Dispatchers.IO) {
+        val base = BrokerStore.normalizeServerUrl(serverUrl)
+        val payload = buildJsonObject {
+            put("broker_client_id", brokerClientId)
+            put("code", code)
+            put("redirect_uri", redirectUri)
+            put("code_verifier", codeVerifier)
+            put(
+                "device",
+                buildJsonObject {
+                    put("fingerprint", deviceFingerprint)
+                    put("name", deviceName)
+                },
+            )
+        }
+        val req = Request.Builder()
+            .url("$base/api/broker/mobile/auth/exchange")
+            .post(payload.toString().toRequestBody(jsonMedia))
+            .build()
+        val body = execute(req)
+        val resp = json.decodeFromString<ExchangeResponse>(body)
+        if (resp.next == "device_verification_required") {
+            return@withContext ExchangeAuthResult.DeviceVerificationRequired(
+                verificationToken = resp.verificationToken,
+                maskedEmail = resp.maskedEmail,
+            )
+        }
+        ExchangeAuthResult.Authenticated(
+            BrokerAccount(
+                serverUrl = base,
+                brokerClientId = brokerClientId,
+                accessToken = resp.accessToken,
+                refreshToken = resp.refreshToken,
+                idToken = resp.idToken,
+                scope = resp.scope.ifBlank { BrokerContract.DEFAULT_BROKER_SCOPE },
+                user = resp.user,
+                deviceId = resp.device?.id.orEmpty(),
+                deviceName = resp.device?.deviceName.orEmpty().ifBlank { deviceName },
+                updatedAtEpochMs = System.currentTimeMillis(),
+            ),
+        )
+    }
+
+    suspend fun verifyNewDevice(
+        serverUrl: String,
+        brokerClientId: String,
+        verificationToken: String,
+        emailCode: String,
+        fallbackDeviceName: String,
+    ): BrokerAccount = withContext(Dispatchers.IO) {
+        val base = BrokerStore.normalizeServerUrl(serverUrl)
+        val payload = buildJsonObject {
+            put("verification_token", verificationToken)
+            put("email_code", emailCode.trim())
+        }
+        val req = Request.Builder()
+            .url("$base/api/broker/mobile/auth/verify-device")
+            .post(payload.toString().toRequestBody(jsonMedia))
+            .build()
+        val body = execute(req)
+        val resp = json.decodeFromString<ExchangeResponse>(body)
+        BrokerAccount(
+            serverUrl = base,
+            brokerClientId = brokerClientId,
+            accessToken = resp.accessToken,
+            refreshToken = resp.refreshToken,
+            idToken = resp.idToken,
+            scope = resp.scope.ifBlank { BrokerContract.DEFAULT_BROKER_SCOPE },
+            user = resp.user,
+            deviceId = resp.device?.id.orEmpty(),
+            deviceName = resp.device?.deviceName.orEmpty().ifBlank { fallbackDeviceName },
+            updatedAtEpochMs = System.currentTimeMillis(),
+        )
+    }
+
+    suspend fun resendDeviceCode(serverUrl: String, verificationToken: String) = withContext(Dispatchers.IO) {
+        val base = BrokerStore.normalizeServerUrl(serverUrl)
+        val payload = buildJsonObject { put("verification_token", verificationToken) }
+        val req = Request.Builder()
+            .url("$base/api/broker/mobile/auth/resend-device-code")
+            .post(payload.toString().toRequestBody(jsonMedia))
+            .build()
+        execute(req)
+    }
+
+    suspend fun refreshSession(account: BrokerAccount): BrokerAccount = withContext(Dispatchers.IO) {
+        val payload = buildJsonObject {
+            put("refresh_token", account.refreshToken)
+            put("broker_client_id", account.brokerClientId)
+        }
+        val req = Request.Builder()
+            .url("${account.serverUrl}/api/broker/mobile/auth/refresh")
+            .post(payload.toString().toRequestBody(jsonMedia))
+            .build()
+        val body = execute(req)
+        val resp = json.decodeFromString<RefreshResponse>(body)
+        account.copy(
+            accessToken = resp.accessToken.ifBlank { account.accessToken },
+            refreshToken = resp.refreshToken.ifBlank { account.refreshToken },
+            user = resp.user ?: account.user,
+            updatedAtEpochMs = System.currentTimeMillis(),
+        )
+    }
+
+    suspend fun fetchMe(account: BrokerAccount, store: BrokerStore): Pair<BrokerUser, BrokerAccount> {
+        return withAutoRefresh(account, store) { active ->
+            val req = Request.Builder()
+                .url("${active.serverUrl}/api/broker/mobile/me")
+                .header("Authorization", "Bearer ${active.accessToken}")
+                .get()
+                .build()
+            val body = execute(req)
+            val resp = json.decodeFromString<MeResponse>(body)
+            resp.user
+        }
+    }
+
+    suspend fun updateProfile(
+        account: BrokerAccount,
+        store: BrokerStore,
+        username: String,
+        signature: String,
+        phone: String,
+    ): Pair<BrokerUser, BrokerAccount> {
+        return withAutoRefresh(account, store) { active ->
+            val payload = buildJsonObject {
+                put("username", username.trim())
+                put("signature", signature.trim())
+                put("phone", phone.trim())
+            }
+            val req = Request.Builder()
+                .url("${active.serverUrl}/api/broker/mobile/me")
+                .header("Authorization", "Bearer ${active.accessToken}")
+                .patch(payload.toString().toRequestBody(jsonMedia))
+                .build()
+            val body = execute(req)
+            json.decodeFromString<MeResponse>(body).user
+        }
+    }
+
+    suspend fun fetchSecurity(account: BrokerAccount, store: BrokerStore): Pair<SecurityStatus, BrokerAccount> {
+        return withAutoRefresh(account, store) { active ->
+            val req = Request.Builder()
+                .url("${active.serverUrl}/api/broker/mobile/security")
+                .header("Authorization", "Bearer ${active.accessToken}")
+                .get()
+                .build()
+            val body = execute(req)
+            val resp = json.decodeFromString<SecurityResponse>(body)
+            SecurityStatus(
+                newDeviceVerificationEnabled = resp.setting.newDeviceVerificationEnabled,
+                maskedEmail = resp.maskedEmail,
+            )
+        }
+    }
+
+    suspend fun sendDisableSecurityCode(account: BrokerAccount, store: BrokerStore): BrokerAccount {
+        val (_, updated) = withAutoRefresh(account, store) { active ->
+            val req = Request.Builder()
+                .url("${active.serverUrl}/api/broker/mobile/security/send-code")
+                .header("Authorization", "Bearer ${active.accessToken}")
+                .post("{}".toRequestBody(jsonMedia))
+                .build()
+            execute(req)
+        }
+        return updated
+    }
+
+    suspend fun updateSecurity(
+        account: BrokerAccount,
+        store: BrokerStore,
+        enabled: Boolean,
+        emailCode: String = "",
+    ): Pair<Boolean, BrokerAccount> {
+        return withAutoRefresh(account, store) { active ->
+            val payload = buildJsonObject {
+                put("new_device_verification_enabled", enabled)
+                if (emailCode.isNotBlank()) put("email_code", emailCode.trim())
+            }
+            val req = Request.Builder()
+                .url("${active.serverUrl}/api/broker/mobile/security")
+                .header("Authorization", "Bearer ${active.accessToken}")
+                .patch(payload.toString().toRequestBody(jsonMedia))
+                .build()
+            val body = execute(req)
+            json.decodeFromString<SecurityResponse>(body).setting.newDeviceVerificationEnabled
+        }
+    }
+
+    suspend fun fetchPublicAppInfo(serverUrl: String, clientId: String): PublicAppInfo = withContext(Dispatchers.IO) {
+        val base = BrokerStore.normalizeServerUrl(serverUrl)
+        val encoded = URLEncoder.encode(clientId, "UTF-8")
+        val req = Request.Builder()
+            .url("$base/api/public/apps/mobile/$encoded")
+            .get()
+            .build()
+        val body = execute(req)
+        json.decodeFromString<PublicAppInfo>(body)
+    }
+
+    suspend fun createMobileSession(
+        account: BrokerAccount,
+        store: BrokerStore,
+        targetClientId: String,
+        redirectUri: String,
+        scope: String,
+        state: String,
+        nonce: String,
+        codeChallenge: String,
+        codeChallengeMethod: String,
+    ): Pair<MobileSessionResponse, BrokerAccount> {
+        return withAutoRefresh(account, store) { active ->
+            val payload = buildJsonObject {
+                put("broker_client_id", active.brokerClientId)
+                put("target_client_id", targetClientId)
+                put("redirect_uri", redirectUri)
+                put("scope", scope)
+                if (state.isNotBlank()) put("state", state)
+                if (nonce.isNotBlank()) put("nonce", nonce)
+                if (codeChallenge.isNotBlank()) {
+                    put("code_challenge", codeChallenge)
+                    put("code_challenge_method", codeChallengeMethod.ifBlank { "S256" })
+                }
+            }
+            val req = Request.Builder()
+                .url("${active.serverUrl}/api/broker/mobile/session")
+                .header("Authorization", "Bearer ${active.accessToken}")
+                .post(payload.toString().toRequestBody(jsonMedia))
+                .build()
+            val body = execute(req)
+            json.decodeFromString<MobileSessionResponse>(body)
+        }
+    }
+
+    suspend fun confirmQrLogin(
+        account: BrokerAccount,
+        store: BrokerStore,
+        loginToken: String,
+    ): BrokerAccount {
+        val (_, updated) = withAutoRefresh(account, store) { active ->
+            val payload = buildJsonObject { put("login_token", loginToken) }
+            val req = Request.Builder()
+                .url("${active.serverUrl}/api/broker/qr/confirm")
+                .header("Authorization", "Bearer ${active.accessToken}")
+                .post(payload.toString().toRequestBody(jsonMedia))
+                .build()
+            execute(req)
+        }
+        return updated
+    }
+
+    suspend fun listDevices(account: BrokerAccount, store: BrokerStore): Pair<List<BrokerDevice>, BrokerAccount> {
+        return withAutoRefresh(account, store) { active ->
+            val req = Request.Builder()
+                .url("${active.serverUrl}/api/broker/mobile/auth/devices")
+                .header("Authorization", "Bearer ${active.accessToken}")
+                .get()
+                .build()
+            val body = execute(req)
+            json.decodeFromString<DevicesResponse>(body).devices
+        }
+    }
+
+    suspend fun revokeDevice(account: BrokerAccount, store: BrokerStore, deviceId: String): BrokerAccount {
+        val (_, updated) = withAutoRefresh(account, store) { active ->
+            val encoded = URLEncoder.encode(deviceId, "UTF-8")
+            val req = Request.Builder()
+                .url("${active.serverUrl}/api/broker/mobile/auth/devices/$encoded")
+                .header("Authorization", "Bearer ${active.accessToken}")
+                .delete()
+                .build()
+            execute(req)
+        }
+        return updated
+    }
+
+    suspend fun logout(account: BrokerAccount) = withContext(Dispatchers.IO) {
+        runCatching {
+            val payload = buildJsonObject {
+                put("refresh_token", account.refreshToken)
+                if (account.deviceId.isNotBlank()) put("device_id", account.deviceId)
+            }
+            val req = Request.Builder()
+                .url("${account.serverUrl}/api/broker/mobile/auth/logout")
+                .header("Authorization", "Bearer ${account.accessToken}")
+                .post(payload.toString().toRequestBody(jsonMedia))
+                .build()
+            execute(req)
+        }
+    }
+
+    private suspend fun <T> withAutoRefresh(
+        account: BrokerAccount,
+        store: BrokerStore,
+        block: (BrokerAccount) -> T,
+    ): Pair<T, BrokerAccount> = withContext(Dispatchers.IO) {
+        try {
+            block(account) to account
+        } catch (e: OidcsApiException) {
+            if (e.statusCode != 401 || account.refreshToken.isBlank()) throw e
+            val refreshed = refreshSession(account)
+            store.upsertAccount(refreshed)
+            block(refreshed) to refreshed
+        }
+    }
+
+    private fun execute(request: Request): String {
+        client.newCall(request).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                val parsed = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+                val errCode = parsed.stringField("error").ifBlank { "HTTP_${resp.code}" }
+                val message = parsed.stringField("message").ifBlank { errCode }
+                throw OidcsApiException(resp.code, errCode, message)
+            }
+            return body
+        }
+    }
+
+    private fun JsonObject?.stringField(key: String): String =
+        this?.get(key)?.jsonPrimitive?.content.orEmpty()
+
+    @Serializable
+    private data class ExchangeResponse(
+        val next: String = "",
+        @SerialName("verification_token") val verificationToken: String = "",
+        @SerialName("masked_email") val maskedEmail: String = "",
+        @SerialName("access_token") val accessToken: String = "",
+        @SerialName("refresh_token") val refreshToken: String = "",
+        @SerialName("id_token") val idToken: String = "",
+        val scope: String = "",
+        val user: BrokerUser = BrokerUser(),
+        val device: BrokerDevice? = null,
+    )
+
+    @Serializable
+    private data class SecuritySettingPayload(
+        @SerialName("new_device_verification_enabled") val newDeviceVerificationEnabled: Boolean = true,
+    )
+
+    @Serializable
+    private data class SecurityResponse(
+        val setting: SecuritySettingPayload = SecuritySettingPayload(),
+        @SerialName("masked_email") val maskedEmail: String = "",
+    )
+
+    @Serializable
+    private data class RefreshResponse(
+        @SerialName("access_token") val accessToken: String = "",
+        @SerialName("refresh_token") val refreshToken: String = "",
+        val user: BrokerUser? = null,
+    )
+
+    @Serializable
+    private data class MeResponse(
+        val user: BrokerUser = BrokerUser(),
+    )
+
+    @Serializable
+    private data class DevicesResponse(
+        val devices: List<BrokerDevice> = emptyList(),
+    )
+}

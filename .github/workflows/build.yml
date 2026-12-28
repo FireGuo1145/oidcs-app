@@ -1,0 +1,138 @@
+name: Build and Release Android APK
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "可选：手动指定版本号（如 1.2.0），留空则自动顺延修补版本"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Compute version
+        id: version
+        env:
+          MANUAL_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          git fetch --tags --force
+
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            RAW_TAG="${GITHUB_REF#refs/tags/}"
+            VERSION_NAME="${RAW_TAG#v}"
+            TAG_NAME="${RAW_TAG}"
+            IS_TAG="true"
+          elif [[ -n "${MANUAL_VERSION}" ]]; then
+            VERSION_NAME="${MANUAL_VERSION#v}"
+            TAG_NAME="v${VERSION_NAME}"
+            IS_TAG="false"
+          else
+            LATEST_TAG="$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1 || true)"
+            if [[ -z "${LATEST_TAG}" ]]; then
+              VERSION_NAME="1.0.0"
+            else
+              BASE="${LATEST_TAG#v}"
+              # 去掉可能存在的预发布后缀，按 X.Y.Z 顺延修补位 Z+1
+              CORE="${BASE%%-*}"
+              IFS='.' read -r MAJOR MINOR PATCH <<< "${CORE}"
+              MAJOR="${MAJOR:-1}"
+              MINOR="${MINOR:-0}"
+              PATCH="${PATCH:-0}"
+              NEXT_PATCH=$((PATCH + 1))
+              VERSION_NAME="${MAJOR}.${MINOR}.${NEXT_PATCH}"
+              while git rev-parse -q --verify "refs/tags/v${VERSION_NAME}" >/dev/null 2>&1; do
+                NEXT_PATCH=$((NEXT_PATCH + 1))
+                VERSION_NAME="${MAJOR}.${MINOR}.${NEXT_PATCH}"
+              done
+            fi
+            TAG_NAME="v${VERSION_NAME}"
+            IS_TAG="false"
+          fi
+
+          VERSION_CODE="${GITHUB_RUN_NUMBER}"
+          echo "version_name=${VERSION_NAME}" >> "${GITHUB_OUTPUT}"
+          echo "version_code=${VERSION_CODE}" >> "${GITHUB_OUTPUT}"
+          echo "tag_name=${TAG_NAME}" >> "${GITHUB_OUTPUT}"
+          echo "is_tag=${IS_TAG}" >> "${GITHUB_OUTPUT}"
+          echo "Resolved version: ${VERSION_NAME} (code ${VERSION_CODE}, tag ${TAG_NAME})"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Decode release keystore
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          KEYSTORE_FILE="${RUNNER_TEMP}/oidcs-app-release.jks"
+          printf '%s' "${SIGNING_KEYSTORE_BASE64}" | base64 -d > "${KEYSTORE_FILE}"
+          echo "SIGNING_STORE_FILE=${KEYSTORE_FILE}" >> "${GITHUB_ENV}"
+
+      - name: Build signed Release APKs
+        env:
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :broker-app:assembleRelease :demo-client:assembleRelease \
+            -PversionName="${{ steps.version.outputs.version_name }}" \
+            -PversionCode="${{ steps.version.outputs.version_code }}"
+
+      - name: Prepare release assets
+        run: |
+          mkdir -p release-assets
+          cp broker-app/build/outputs/apk/release/broker-app-release.apk \
+            "release-assets/oidcs-broker-v${{ steps.version.outputs.version_name }}.apk"
+          cp demo-client/build/outputs/apk/release/demo-client-release.apk \
+            "release-assets/oidcs-demo-v${{ steps.version.outputs.version_name }}.apk"
+          ls -lh release-assets
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: oidcs-app-v${{ steps.version.outputs.version_name }}
+          path: release-assets/*.apk
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.version.outputs.tag_name }}"
+          VER="${{ steps.version.outputs.version_name }}"
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" release-assets/*.apk --clobber
+          else
+            gh release create "${TAG}" release-assets/*.apk \
+              --target "${GITHUB_SHA}" \
+              --title "OIDCS App v${VER}" \
+              --generate-notes
+          fi

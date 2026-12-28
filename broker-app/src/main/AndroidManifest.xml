@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <application
+        android:allowBackup="false"
+        android:label="OIDCS 代理授权"
+        android:supportsRtl="true"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar"
+        android:usesCleartextTraffic="true">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- 内嵌浏览器登录页（独立 Activity，避免 WebView 与液态玻璃 backdrop 冲突） -->
+        <activity
+            android:name=".WebViewLoginActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- 第三方应用代理授权入口（等价 QQ 登录） -->
+        <activity
+            android:name=".BrokerAuthorizeActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize">
+            <!-- 方式一：第三方应用通过 Intent / startActivityForResult 调用 -->
+            <intent-filter>
+                <action android:name="cn.flweb.oidcs.broker.ACTION_AUTHORIZE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <!-- 方式二：第三方应用或网页通过 Deep Link 调用 oidcs-broker://authorize -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:host="authorize"
+                    android:scheme="oidcs-broker" />
+            </intent-filter>
+            <!-- 方式三：网页端扫码/拉起登录 oidcs-broker://login -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:host="login"
+                    android:scheme="oidcs-broker" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

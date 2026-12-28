@@ -1,0 +1,678 @@
+package cn.flweb.oidcs.broker
+
+import android.app.Activity
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import kotlinx.collections.immutable.persistentListOf
+import kotlinx.coroutines.launch
+import ui.feice.mochi.basic.MochiAvatar
+import ui.feice.mochi.basic.MochiBarButton
+import ui.feice.mochi.basic.MochiBarIconButton
+import ui.feice.mochi.basic.MochiButton
+import ui.feice.mochi.basic.MochiDialog
+import ui.feice.mochi.basic.MochiDialogAction
+import ui.feice.mochi.basic.MochiDialogActionRole
+import ui.feice.mochi.basic.MochiEmptyState
+import ui.feice.mochi.basic.MochiSwitch
+import ui.feice.mochi.basic.MochiTextField
+import ui.feice.mochi.basic.MochiToastHost
+import ui.feice.mochi.basic.Text
+import ui.feice.mochi.basic.rememberMochiToastState
+import ui.feice.mochi.effect.overscroll.ProvideMochiOverscroll
+import ui.feice.mochi.icons.MochiLucideIcon
+import ui.feice.mochi.list.MochiListButton
+import ui.feice.mochi.list.MochiListRow
+import ui.feice.mochi.list.MochiListSection
+import ui.feice.mochi.navigation.MochiBackButton
+import ui.feice.mochi.navigation.MochiLazyCompactTitleScaffold
+import ui.feice.mochi.navigation.MochiNavHost
+import ui.feice.mochi.navigation.rememberMochiNavigator
+import ui.feice.mochi.theme.ColorSchemeMode
+import ui.feice.mochi.theme.MochiTheme
+import ui.feice.mochi.theme.ThemeController
+import ui.feice.mochi.utils.mochiEnableEdgeToEdge
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private const val RouteHome = "home"
+private const val RouteProfile = "profile"
+private const val RouteDevices = "devices"
+private const val RouteHistory = "history"
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        mochiEnableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+
+        val store = BrokerStore(this)
+        val api = OidcsApiClient()
+
+        setContent {
+            val controller = remember { ThemeController(ColorSchemeMode.MonetSystem) }
+            MochiTheme(controller = controller) {
+                BrokerAppRoot(store = store, api = api)
+            }
+        }
+    }
+}
+
+@Composable
+private fun BrokerAppRoot(store: BrokerStore, api: OidcsApiClient) {
+    val nav = rememberMochiNavigator(RouteHome)
+    val toast = rememberMochiToastState()
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+
+    var serverUrl by remember { mutableStateOf(BrokerContract.DEFAULT_SERVER_URL) }
+    var accounts by remember { mutableStateOf(store.getAccounts()) }
+    var activeUid by remember { mutableStateOf(store.getActiveAccount()?.user?.uid.orEmpty()) }
+    var history by remember { mutableStateOf(store.getHistory()) }
+    var showSignOutDialog by remember { mutableStateOf(false) }
+
+    val activeAccount = accounts.firstOrNull { it.user.uid == activeUid } ?: accounts.firstOrNull()
+
+    fun reloadLocal() {
+        serverUrl = store.getServerUrl()
+        accounts = store.getAccounts()
+        activeUid = store.getActiveAccount()?.user?.uid.orEmpty()
+        history = store.getHistory()
+    }
+
+    val loginLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        if (res.resultCode == Activity.RESULT_OK) {
+            reloadLocal()
+            toast.show("已登录并启用代理授权")
+        }
+    }
+
+    fun launchWebViewLogin(clearCookies: Boolean = true) {
+        val intent = Intent(context, WebViewLoginActivity::class.java).apply {
+            putExtra(WebViewLoginActivity.EXTRA_SERVER_URL, serverUrl)
+            putExtra(WebViewLoginActivity.EXTRA_CLEAR_COOKIES, clearCookies)
+        }
+        loginLauncher.launch(intent)
+    }
+
+    ProvideMochiOverscroll {
+        MochiNavHost(nav, Modifier.fillMaxSize()) { route ->
+            val back: @Composable () -> Unit = { MochiBackButton(history = ::routeTitle) }
+            when (route) {
+                RouteHome -> HomeScreen(
+                    serverUrl = serverUrl,
+                    accounts = accounts,
+                    activeAccount = activeAccount,
+                    historyCount = history.size,
+                    onOpenWebLogin = { launchWebViewLogin(true) },
+                    onSelectAccount = { acc ->
+                        store.setActiveUid(acc.user.uid)
+                        activeUid = acc.user.uid
+                        toast.show("已切换为 ${acc.user.username.ifBlank { acc.user.uid }}")
+                    },
+                    onSyncProfile = {
+                        val acc = activeAccount ?: return@HomeScreen
+                        scope.launch {
+                            runCatching { api.fetchMe(acc, store) }
+                                .onSuccess { (freshUser, updatedAcc) ->
+                                    store.upsertAccount(updatedAcc.copy(user = freshUser))
+                                    reloadLocal()
+                                    toast.show("会话状态正常")
+                                }
+                                .onFailure { e ->
+                                    toast.show("会话校验失败：${e.message}")
+                                }
+                        }
+                    },
+                    onOpenProfile = { nav.push(RouteProfile) },
+                    onOpenDevices = { nav.push(RouteDevices) },
+                    onOpenHistory = {
+                        history = store.getHistory()
+                        nav.push(RouteHistory)
+                    },
+                    onRequestSignOut = { showSignOutDialog = true },
+                )
+
+                RouteProfile -> ProfileEditScreen(
+                    activeAccount = activeAccount,
+                    store = store,
+                    api = api,
+                    navigationIcon = back,
+                    onSaved = {
+                        reloadLocal()
+                        toast.show("资料已保存")
+                        nav.pop()
+                    },
+                    onToast = { toast.show(it) },
+                )
+
+                RouteDevices -> DevicesScreen(
+                    activeAccount = activeAccount,
+                    store = store,
+                    api = api,
+                    navigationIcon = back,
+                    onToast = { toast.show(it) },
+                )
+
+                RouteHistory -> HistoryScreen(
+                    items = history,
+                    navigationIcon = back,
+                    onClear = {
+                        store.clearHistory()
+                        history = emptyList()
+                        toast.show("已清空授权记录")
+                    },
+                )
+            }
+        }
+
+        MochiDialog(
+            visible = showSignOutDialog,
+            onDismissRequest = { showSignOutDialog = false },
+            title = "退出当前代理账号？",
+            message = "退出后将吊销本机代理令牌，其他应用需要重新登录后才可代理授权。",
+            actions = persistentListOf(
+                MochiDialogAction("取消", MochiDialogActionRole.Cancel),
+                MochiDialogAction("退出登录", MochiDialogActionRole.Destructive) {
+                    val acc = activeAccount ?: return@MochiDialogAction
+                    scope.launch {
+                        api.logout(acc)
+                        store.removeAccount(acc.user.uid)
+                        reloadLocal()
+                        toast.show("已退出登录")
+                    }
+                },
+            ),
+        )
+
+        MochiToastHost(toast)
+    }
+}
+
+@Composable
+private fun HomeScreen(
+    serverUrl: String,
+    accounts: List<BrokerAccount>,
+    activeAccount: BrokerAccount?,
+    historyCount: Int,
+    onOpenWebLogin: () -> Unit,
+    onSelectAccount: (BrokerAccount) -> Unit,
+    onSyncProfile: () -> Unit,
+    onOpenProfile: () -> Unit,
+    onOpenDevices: () -> Unit,
+    onOpenHistory: () -> Unit,
+    onRequestSignOut: () -> Unit,
+) {
+    MochiLazyCompactTitleScaffold(
+        title = "OIDCS 代理授权",
+        actions = {
+            MochiBarIconButton(
+                onClick = onOpenWebLogin,
+                modifier = Modifier.semantics { contentDescription = "添加账号" },
+                navId = "broker.add",
+                contentKey = "plus",
+            ) {
+                MochiLucideIcon("plus")
+            }
+        },
+    ) {
+        item(key = "hero") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp, bottom = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (activeAccount != null) {
+                    MochiAvatar(
+                        initials = PkceUtils.initialsOf(activeAccount.user.username.ifBlank { activeAccount.user.uid }),
+                        size = 64.dp,
+                    )
+                    Text(
+                        text = activeAccount.user.username.ifBlank { activeAccount.user.uid },
+                        style = MochiTheme.textStyles.titleLarge,
+                    )
+                    Text(
+                        text = activeAccount.user.email.ifBlank { "UID ${activeAccount.user.uid}" },
+                        style = MochiTheme.textStyles.subhead,
+                        color = MochiTheme.colorScheme.onSurfaceVariant,
+                    )
+                    MochiButton(onClick = onSyncProfile) {
+                        Text("校验代理会话")
+                    }
+                } else {
+                    MochiAvatar(initials = "ID", size = 64.dp)
+                    Text("尚未登录账号", style = MochiTheme.textStyles.titleLarge)
+                    Text(
+                        text = "在内嵌浏览器登录后，即可作为本机 Broker 为其他应用代理授权",
+                        style = MochiTheme.textStyles.subhead,
+                        color = MochiTheme.colorScheme.onSurfaceVariant,
+                    )
+                    MochiButton(onClick = onOpenWebLogin) {
+                        Text("内嵌浏览器登录")
+                    }
+                }
+            }
+        }
+
+        if (accounts.isNotEmpty()) {
+            item(key = "accounts") {
+                MochiListSection(header = "代理账号") {
+                    accounts.forEach { acc ->
+                        MochiListRow(
+                            title = acc.user.username.ifBlank { acc.user.uid },
+                            subtitle = "UID ${acc.user.uid}",
+                            value = if (acc.user.uid == activeAccount?.user?.uid) "当前" else null,
+                            checked = acc.user.uid == activeAccount?.user?.uid,
+                            leading = { MochiLucideIcon("user") },
+                            onClick = { onSelectAccount(acc) },
+                        )
+                    }
+                    MochiListButton("添加其他账号", onClick = onOpenWebLogin)
+                }
+            }
+        }
+
+        item(key = "service") {
+            MochiListSection(header = "代理服务") {
+                if (activeAccount != null) {
+                    MochiListRow(
+                        title = "编辑账号资料",
+                        subtitle = activeAccount.user.signature.ifBlank { "修改用户名、签名与手机号" },
+                        chevron = true,
+                        leading = { MochiLucideIcon("user-pen") },
+                        onClick = onOpenProfile,
+                    )
+                    MochiListRow(
+                        title = "在线设备与安全",
+                        value = activeAccount.deviceName.ifBlank { "本机" },
+                        chevron = true,
+                        leading = { MochiLucideIcon("smartphone") },
+                        onClick = onOpenDevices,
+                    )
+                }
+                MochiListRow(
+                    title = "授权记录",
+                    value = "$historyCount",
+                    chevron = true,
+                    leading = { MochiLucideIcon("history") },
+                    onClick = onOpenHistory,
+                )
+            }
+        }
+
+        if (activeAccount != null) {
+            item(key = "signout") {
+                MochiListSection {
+                    MochiListButton(
+                        text = "退出当前账号",
+                        destructive = true,
+                        centered = true,
+                        onClick = onRequestSignOut,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfileEditScreen(
+    activeAccount: BrokerAccount?,
+    store: BrokerStore,
+    api: OidcsApiClient,
+    navigationIcon: @Composable () -> Unit,
+    onSaved: () -> Unit,
+    onToast: (String) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val user = activeAccount?.user
+    var username by remember(user?.uid) { mutableStateOf(user?.username.orEmpty()) }
+    var signature by remember(user?.uid) { mutableStateOf(user?.signature.orEmpty()) }
+    var phone by remember(user?.uid) { mutableStateOf(user?.phone.orEmpty()) }
+    var saving by remember { mutableStateOf(false) }
+
+    fun save() {
+        val acc = activeAccount ?: return
+        if (username.isBlank()) {
+            onToast("用户名不能为空")
+            return
+        }
+        saving = true
+        scope.launch {
+            runCatching { api.updateProfile(acc, store, username, signature, phone) }
+                .onSuccess { (freshUser, updatedAcc) ->
+                    store.upsertAccount(updatedAcc.copy(user = freshUser))
+                    saving = false
+                    onSaved()
+                }
+                .onFailure { e ->
+                    saving = false
+                    onToast("保存失败：${e.message}")
+                }
+        }
+    }
+
+    MochiLazyCompactTitleScaffold(
+        title = "编辑资料",
+        navigationIcon = navigationIcon,
+        actions = {
+            MochiBarButton(
+                text = if (saving) "保存中" else "保存",
+                onClick = { if (!saving) save() },
+                enabled = !saving && activeAccount != null,
+                navId = "broker.add",
+            )
+        },
+    ) {
+        if (user == null) {
+            item(key = "empty") {
+                MochiEmptyState(
+                    title = "未登录账号",
+                    message = "请先登录后再编辑账号资料。",
+                    icon = { MochiLucideIcon("user", size = 36.dp) },
+                )
+            }
+        } else {
+            item(key = "form") {
+                MochiListSection(
+                    header = "基础资料",
+                    footer = "绑定邮箱涉及账号安全，如需换绑请前往网页账户中心操作。",
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        MochiTextField(
+                            value = username,
+                            onValueChange = { username = it },
+                            placeholder = "用户名",
+                            leading = { MochiLucideIcon("user", size = 18.dp) },
+                        )
+                        MochiTextField(
+                            value = signature,
+                            onValueChange = { signature = it },
+                            placeholder = "个性签名",
+                            leading = { MochiLucideIcon("pencil", size = 18.dp) },
+                        )
+                        MochiTextField(
+                            value = phone,
+                            onValueChange = { phone = it },
+                            placeholder = "手机号码（选填）",
+                            leading = { MochiLucideIcon("phone", size = 18.dp) },
+                        )
+                    }
+                }
+            }
+            item(key = "readonly") {
+                MochiListSection(header = "账号标识") {
+                    MochiListRow(title = "UID", value = user.uid)
+                    MochiListRow(title = "绑定邮箱", value = user.email.ifBlank { "未绑定" })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DevicesScreen(
+    activeAccount: BrokerAccount?,
+    store: BrokerStore,
+    api: OidcsApiClient,
+    navigationIcon: @Composable () -> Unit,
+    onToast: (String) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var devices by remember { mutableStateOf<List<BrokerDevice>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var newDeviceVerifyEnabled by remember { mutableStateOf(true) }
+    var maskedEmail by remember { mutableStateOf("") }
+    var showDisableDialog by remember { mutableStateOf(false) }
+    var disableEmailCode by remember { mutableStateOf("") }
+    var pendingRevoke by remember { mutableStateOf<BrokerDevice?>(null) }
+
+    fun load() {
+        val acc = activeAccount ?: run {
+            loading = false
+            return
+        }
+        loading = true
+        scope.launch {
+            runCatching {
+                val (list, updatedAcc) = api.listDevices(acc, store)
+                val (sec, _) = api.fetchSecurity(updatedAcc, store)
+                list to sec
+            }.onSuccess { (list, sec) ->
+                devices = list
+                newDeviceVerifyEnabled = sec.newDeviceVerificationEnabled
+                maskedEmail = sec.maskedEmail
+                loading = false
+            }.onFailure { err ->
+                loading = false
+                onToast("加载设备失败：${err.message}")
+            }
+        }
+    }
+
+    LaunchedEffect(activeAccount?.user?.uid) { load() }
+
+    MochiLazyCompactTitleScaffold(
+        title = "在线设备与安全",
+        navigationIcon = navigationIcon,
+        actions = {
+            MochiBarIconButton(
+                onClick = { load() },
+                modifier = Modifier.semantics { contentDescription = "刷新" },
+            ) {
+                MochiLucideIcon("rotate-cw")
+            }
+        },
+    ) {
+        if (activeAccount != null) {
+            item(key = "security") {
+                MochiListSection(
+                    header = "安全策略",
+                    footer = "开启后，新手机端登录该账号时需通过邮箱验证码确认后才会加入在线设备。",
+                ) {
+                    MochiListRow(
+                        title = "新设备登录验证",
+                        subtitle = if (newDeviceVerifyEnabled) "已开启（推荐）" else "已关闭",
+                        leading = { MochiLucideIcon("shield-check") },
+                        trailing = {
+                            MochiSwitch(
+                                checked = newDeviceVerifyEnabled,
+                                onCheckedChange = { wantEnable ->
+                                    if (wantEnable) {
+                                        scope.launch {
+                                            runCatching { api.updateSecurity(activeAccount, store, true) }
+                                                .onSuccess { (enabled, _) ->
+                                                    newDeviceVerifyEnabled = enabled
+                                                    onToast("已开启新设备登录验证")
+                                                }
+                                                .onFailure { e -> onToast("设置失败：${e.message}") }
+                                        }
+                                    } else {
+                                        disableEmailCode = ""
+                                        showDisableDialog = true
+                                    }
+                                },
+                            )
+                        },
+                    )
+                }
+            }
+        }
+
+        if (!loading && devices.isEmpty()) {
+            item(key = "empty") {
+                MochiEmptyState(
+                    title = "暂无在线设备",
+                    message = "通过内嵌浏览器登录后，当前手机会自动计入在线设备。",
+                    icon = { MochiLucideIcon("smartphone", size = 36.dp) },
+                )
+            }
+        } else {
+            item(key = "list") {
+                MochiListSection(header = "在线设备") {
+                    devices.forEach { device ->
+                        val isCurrent = device.id == activeAccount?.deviceId
+                        MochiListRow(
+                            title = device.deviceName.ifBlank { device.id.take(10) },
+                            subtitle = device.ip.ifBlank { "已受信任" },
+                            value = when {
+                                device.revoked -> "已下线"
+                                isCurrent -> "本机"
+                                else -> "在线"
+                            },
+                            leading = { MochiLucideIcon("smartphone") },
+                            onClick = if (!device.revoked) {
+                                { pendingRevoke = device }
+                            } else null,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    MochiDialog(
+        visible = showDisableDialog,
+        onDismissRequest = { showDisableDialog = false },
+        title = "关闭新设备登录验证？",
+        message = "关闭前需要验证绑定邮箱 ${maskedEmail.ifBlank { "验证码" }}。",
+        actions = persistentListOf(
+            MochiDialogAction("取消", MochiDialogActionRole.Cancel),
+            MochiDialogAction("确认关闭", MochiDialogActionRole.Destructive) {
+                val acc = activeAccount ?: return@MochiDialogAction
+                scope.launch {
+                    runCatching { api.updateSecurity(acc, store, false, disableEmailCode) }
+                        .onSuccess { (enabled, _) ->
+                            newDeviceVerifyEnabled = enabled
+                            onToast("已关闭新设备登录验证")
+                        }
+                        .onFailure { e -> onToast("关闭失败：${e.message}") }
+                }
+            },
+        ),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            MochiTextField(
+                value = disableEmailCode,
+                onValueChange = { disableEmailCode = it.filter { ch -> ch.isDigit() }.take(6) },
+                placeholder = "6 位邮箱验证码",
+                leading = { MochiLucideIcon("mail", size = 18.dp) },
+            )
+            MochiButton(
+                onClick = {
+                    val acc = activeAccount ?: return@MochiButton
+                    scope.launch {
+                        runCatching { api.sendDisableSecurityCode(acc, store) }
+                            .onSuccess { onToast("验证码已发送至 $maskedEmail") }
+                            .onFailure { e -> onToast("发送失败：${e.message}") }
+                    }
+                },
+            ) {
+                Text("发送邮箱验证码")
+            }
+        }
+    }
+
+    MochiDialog(
+        visible = pendingRevoke != null,
+        onDismissRequest = { pendingRevoke = null },
+        title = "吊销该设备？",
+        message = "吊销后该设备的刷新令牌立即失效，无法继续进行代理授权。",
+        actions = persistentListOf(
+            MochiDialogAction("取消", MochiDialogActionRole.Cancel),
+            MochiDialogAction("吊销", MochiDialogActionRole.Destructive) {
+                val target = pendingRevoke ?: return@MochiDialogAction
+                val acc = activeAccount ?: return@MochiDialogAction
+                scope.launch {
+                    runCatching { api.revokeDevice(acc, store, target.id) }
+                        .onSuccess {
+                            onToast("设备已吊销")
+                            load()
+                        }
+                        .onFailure { e -> onToast("吊销失败：${e.message}") }
+                }
+            },
+        ),
+    )
+}
+
+@Composable
+private fun HistoryScreen(
+    items: List<AuthHistoryItem>,
+    navigationIcon: @Composable () -> Unit,
+    onClear: () -> Unit,
+) {
+    val formatter = remember { SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()) }
+
+    MochiLazyCompactTitleScaffold(
+        title = "授权记录",
+        navigationIcon = navigationIcon,
+        actions = {
+            if (items.isNotEmpty()) {
+                MochiBarIconButton(
+                    onClick = onClear,
+                    modifier = Modifier.semantics { contentDescription = "清空记录" },
+                ) {
+                    MochiLucideIcon("trash-2")
+                }
+            }
+        },
+    ) {
+        if (items.isEmpty()) {
+            item(key = "empty") {
+                MochiEmptyState(
+                    title = "暂无授权记录",
+                    message = "当其他应用调用本应用完成代理登录时，记录会显示在这里。",
+                    icon = { MochiLucideIcon("history", size = 36.dp) },
+                )
+            }
+        } else {
+            item(key = "records") {
+                MochiListSection(header = "最近代理授权") {
+                    items.forEach { rec ->
+                        MochiListRow(
+                            title = rec.targetName,
+                            subtitle = "${rec.username} (${rec.scope})",
+                            value = formatter.format(Date(rec.timestampMs)),
+                            leading = { MochiLucideIcon("key-round") },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun routeTitle(route: String): String = when (route) {
+    RouteHome -> "OIDCS 代理授权"
+    RouteProfile -> "编辑资料"
+    RouteDevices -> "在线设备与安全"
+    RouteHistory -> "授权记录"
+    else -> route
+}
