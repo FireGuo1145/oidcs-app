@@ -243,7 +243,7 @@ private fun DemoClientScreen(
                     style = MochiTheme.textStyles.titleLarge,
                 )
                 Text(
-                    text = r?.email?.ifBlank { r.authMethod } ?: "调用本机 OIDCS 代理应用完成免密授权",
+                    text = r?.email?.ifBlank { r.authMethod } ?: "调用本机风梨通行证完成免密授权",
                     style = MochiTheme.textStyles.subhead,
                     color = MochiTheme.colorScheme.onSurfaceVariant,
                 )
@@ -307,7 +307,7 @@ private fun DemoClientScreen(
                                 putExtra("server_url", serverUrl.trim())
                             }
                             runCatching { intentLauncher.launch(intent) }
-                                .onFailure { toast.show("未安装 OIDCS 代理授权应用") }
+                                .onFailure { toast.show("未安装风梨通行证应用") }
                         },
                         enabled = !busy,
                         style = MochiButtonStyle.Filled,

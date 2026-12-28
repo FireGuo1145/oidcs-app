@@ -225,7 +225,7 @@ private fun HomeScreen(
     onRequestSignOut: () -> Unit,
 ) {
     MochiLazyCompactTitleScaffold(
-        title = "OIDCS 代理授权",
+        title = "风梨通行证",
         actions = {
             MochiBarIconButton(
                 onClick = onOpenWebLogin,
@@ -670,7 +670,7 @@ private fun HistoryScreen(
 }
 
 private fun routeTitle(route: String): String = when (route) {
-    RouteHome -> "OIDCS 代理授权"
+    RouteHome -> "风梨通行证"
     RouteProfile -> "编辑资料"
     RouteDevices -> "在线设备与安全"
     RouteHistory -> "授权记录"
