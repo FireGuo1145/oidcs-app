@@ -15,8 +15,11 @@ import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.net.URLEncoder
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 sealed class NativeLoginResult {
@@ -54,6 +57,12 @@ class OidcsApiClient {
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .writeTimeout(20, TimeUnit.SECONDS)
+        .build()
+
+    private val downloadClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(180, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
         .build()
 
     private val json = Json {
@@ -547,6 +556,94 @@ class OidcsApiClient {
             execute(req)
         }
         return updated
+    }
+
+    suspend fun checkAppUpdate(
+        serverUrl: String,
+        currentVersionCode: Int,
+        currentVersionName: String,
+    ): AppUpdateInfo = withContext(Dispatchers.IO) {
+        val base = BrokerStore.normalizeServerUrl(serverUrl)
+        val encodedName = URLEncoder.encode(currentVersionName, "UTF-8")
+        val req = Request.Builder()
+            .url("$base/api/broker/app/version?current_code=$currentVersionCode&current_version=$encodedName")
+            .get()
+            .build()
+        val body = execute(req)
+        json.decodeFromString<AppUpdateInfo>(body)
+    }
+
+    suspend fun downloadAppUpdate(
+        account: BrokerAccount,
+        store: BrokerStore,
+        downloadUrl: String,
+        destFile: File,
+        expectedSha256: String,
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit,
+    ): Pair<File, BrokerAccount> {
+        return withAutoRefresh(account, store) { active ->
+            val targetUrl = downloadUrl.ifBlank { "${active.serverUrl}/api/broker/app/download" }
+            val req = Request.Builder()
+                .url(targetUrl)
+                .header("Authorization", "Bearer ${active.accessToken}")
+                .get()
+                .build()
+            downloadClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    val body = resp.body?.string().orEmpty()
+                    val parsed = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+                    val errCode = parsed.stringField("error").ifBlank { "HTTP_${resp.code}" }
+                    val retryAfter = parsed.stringField("retry_after").toIntOrNull()
+                        ?: resp.header("Retry-After")?.toIntOrNull()
+                    val msg = when {
+                        resp.code == 401 -> "下载安装包需要先登录手机客户端账号"
+                        resp.code == 429 && retryAfter != null && retryAfter > 0 ->
+                            "下载过于频繁，请约 ${formatCooldown(retryAfter)} 后再试"
+                        resp.code == 429 -> "下载过于频繁，请稍后再试"
+                        else -> parsed.stringField("message").ifBlank { errCode }
+                    }
+                    throw OidcsApiException(resp.code, errCode, msg)
+                }
+                val body = resp.body ?: throw IOException("安装包响应为空")
+                val total = body.contentLength()
+                destFile.parentFile?.mkdirs()
+                val tmpFile = File(destFile.parentFile, "${destFile.name}.part")
+                val digest = MessageDigest.getInstance("SHA-256")
+                var downloaded = 0L
+                body.byteStream().use { input ->
+                    FileOutputStream(tmpFile).use { output ->
+                        val buf = ByteArray(16 * 1024)
+                        while (true) {
+                            val read = input.read(buf)
+                            if (read < 0) break
+                            output.write(buf, 0, read)
+                            digest.update(buf, 0, read)
+                            downloaded += read
+                            onProgress(downloaded, total)
+                        }
+                        output.flush()
+                    }
+                }
+                val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
+                val expected = expectedSha256.trim().lowercase()
+                if (expected.isNotBlank() && actualSha != expected) {
+                    tmpFile.delete()
+                    throw IOException("安装包校验失败（SHA-256 不匹配），请重试")
+                }
+                if (destFile.exists()) destFile.delete()
+                if (!tmpFile.renameTo(destFile)) {
+                    tmpFile.copyTo(destFile, overwrite = true)
+                    tmpFile.delete()
+                }
+                destFile
+            }
+        }
+    }
+
+    private fun formatCooldown(seconds: Int): String = when {
+        seconds >= 3600 -> "${(seconds + 3599) / 3600} 小时"
+        seconds >= 60 -> "${(seconds + 59) / 60} 分钟"
+        else -> "$seconds 秒"
     }
 
     suspend fun logout(account: BrokerAccount) = withContext(Dispatchers.IO) {

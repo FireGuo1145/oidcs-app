@@ -112,3 +112,19 @@ data class AuthHistoryItem(
     val scope: String,
     val timestampMs: Long,
 )
+
+@Serializable
+data class AppUpdateInfo(
+    val available: Boolean = false,
+    @SerialName("has_update") val hasUpdate: Boolean = false,
+    @SerialName("force_update") val forceUpdate: Boolean = false,
+    @SerialName("version_code") val versionCode: Int = 0,
+    @SerialName("version_name") val versionName: String = "",
+    val changelog: String = "",
+    @SerialName("min_supported_code") val minSupportedCode: Int = 0,
+    @SerialName("size_bytes") val sizeBytes: Long = 0L,
+    val sha256: String = "",
+    @SerialName("published_at") val publishedAt: String = "",
+    @SerialName("download_url") val downloadUrl: String = "",
+    @SerialName("requires_mobile_session") val requiresMobileSession: Boolean = true,
+)

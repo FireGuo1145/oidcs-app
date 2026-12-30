@@ -1,8 +1,14 @@
 package cn.flweb.oidcs.broker
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
+import androidx.core.content.FileProvider
+import java.io.File
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -94,8 +100,43 @@ private fun BrokerAppRoot(store: BrokerStore, api: OidcsApiClient) {
     var activeUid by remember { mutableStateOf(store.getActiveAccount()?.user?.uid.orEmpty()) }
     var history by remember { mutableStateOf(store.getHistory()) }
     var showSignOutDialog by remember { mutableStateOf(false) }
+    var updateInfo by remember { mutableStateOf<AppUpdateInfo?>(null) }
+    var checkingUpdate by remember { mutableStateOf(false) }
+    var showUpdateDialog by remember { mutableStateOf(false) }
+    var downloadingUpdate by remember { mutableStateOf(false) }
+    var downloadProgress by remember { mutableStateOf(0) }
 
     val activeAccount = accounts.firstOrNull { it.user.uid == activeUid } ?: accounts.firstOrNull()
+
+    fun checkUpdate(manual: Boolean) {
+        if (checkingUpdate) return
+        checkingUpdate = true
+        scope.launch {
+            runCatching {
+                api.checkAppUpdate(
+                    serverUrl = serverUrl,
+                    currentVersionCode = BuildConfig.VERSION_CODE,
+                    currentVersionName = BuildConfig.VERSION_NAME,
+                )
+            }.onSuccess { info ->
+                updateInfo = info
+                if (info.available && info.hasUpdate) {
+                    showUpdateDialog = true
+                } else if (manual) {
+                    toast.show("当前已是最新版本 v${BuildConfig.VERSION_NAME}")
+                }
+            }.onFailure { e ->
+                if (manual) {
+                    toast.show("检查更新失败：${e.message}")
+                }
+            }
+            checkingUpdate = false
+        }
+    }
+
+    LaunchedEffect(serverUrl) {
+        checkUpdate(manual = false)
+    }
 
     fun reloadLocal() {
         serverUrl = store.getServerUrl()
@@ -163,6 +204,9 @@ private fun BrokerAppRoot(store: BrokerStore, api: OidcsApiClient) {
                         history = store.getHistory()
                         nav.push(RouteHistory)
                     },
+                    updateInfo = updateInfo,
+                    checkingUpdate = checkingUpdate,
+                    onCheckUpdate = { checkUpdate(manual = true) },
                     onRequestSignOut = { showSignOutDialog = true },
                 )
 
@@ -234,6 +278,122 @@ private fun BrokerAppRoot(store: BrokerStore, api: OidcsApiClient) {
             ),
         )
 
+        MochiDialog(
+            visible = showUpdateDialog && updateInfo != null,
+            onDismissRequest = {
+                if (!downloadingUpdate && updateInfo?.forceUpdate != true) {
+                    showUpdateDialog = false
+                }
+            },
+            title = if (updateInfo?.forceUpdate == true) {
+                "必须更新至 v${updateInfo?.versionName.orEmpty()}"
+            } else {
+                "发现新版本 v${updateInfo?.versionName.orEmpty()}"
+            },
+            message = buildString {
+                val info = updateInfo
+                if (info != null) {
+                    if (info.changelog.isNotBlank()) {
+                        append(info.changelog)
+                        append("\n\n")
+                    }
+                    if (info.sizeBytes > 0) {
+                        val sizeMb = String.format(Locale.US, "%.1f MB", info.sizeBytes / 1024.0 / 1024.0)
+                        append("安装包大小：$sizeMb")
+                    }
+                    if (downloadingUpdate) {
+                        append("\n正在下载安装包... ${downloadProgress}%")
+                    } else if (activeAccount == null) {
+                        append("\n\n下载安装包需要先登录风梨通行证账号。")
+                    }
+                }
+            },
+            actions = if (downloadingUpdate) {
+                persistentListOf(
+                    MochiDialogAction("下载中 ${downloadProgress}%", MochiDialogActionRole.Default) {},
+                )
+            } else if (activeAccount == null) {
+                persistentListOf(
+                    MochiDialogAction("稍后再说", MochiDialogActionRole.Cancel) { showUpdateDialog = false },
+                    MochiDialogAction("去登录", MochiDialogActionRole.Default) {
+                        showUpdateDialog = false
+                        launchWebViewLogin(true)
+                    },
+                )
+            } else if (updateInfo?.forceUpdate == true) {
+                persistentListOf(
+                    MochiDialogAction("立即下载并安装", MochiDialogActionRole.Default) {
+                        val info = updateInfo ?: return@MochiDialogAction
+                        val acc = activeAccount
+                        downloadingUpdate = true
+                        downloadProgress = 0
+                        scope.launch {
+                            val dest = File(File(context.cacheDir, "updates"), "windypear-pass-${info.versionCode}.apk")
+                            runCatching {
+                                api.downloadAppUpdate(
+                                    account = acc,
+                                    store = store,
+                                    downloadUrl = info.downloadUrl,
+                                    destFile = dest,
+                                    expectedSha256 = info.sha256,
+                                    onProgress = { dl, total ->
+                                        if (total > 0) {
+                                            downloadProgress = ((dl * 100) / total).toInt().coerceIn(0, 100)
+                                        }
+                                    },
+                                )
+                            }.onSuccess { (apkFile, updatedAcc) ->
+                                store.upsertAccount(updatedAcc)
+                                reloadLocal()
+                                downloadingUpdate = false
+                                showUpdateDialog = false
+                                installApkFile(context, apkFile) { msg -> toast.show(msg) }
+                            }.onFailure { e ->
+                                downloadingUpdate = false
+                                toast.show(e.message ?: "下载失败")
+                            }
+                        }
+                    },
+                )
+            } else {
+                persistentListOf(
+                    MochiDialogAction("稍后再说", MochiDialogActionRole.Cancel) { showUpdateDialog = false },
+                    MochiDialogAction("立即下载并安装", MochiDialogActionRole.Default) {
+                        val info = updateInfo ?: return@MochiDialogAction
+                        val acc = activeAccount
+                        downloadingUpdate = true
+                        downloadProgress = 0
+                        scope.launch {
+                            val dest = File(File(context.cacheDir, "updates"), "windypear-pass-${info.versionCode}.apk")
+                            runCatching {
+                                api.downloadAppUpdate(
+                                    account = acc,
+                                    store = store,
+                                    downloadUrl = info.downloadUrl,
+                                    destFile = dest,
+                                    expectedSha256 = info.sha256,
+                                    onProgress = { dl, total ->
+                                        if (total > 0) {
+                                            downloadProgress = ((dl * 100) / total).toInt().coerceIn(0, 100)
+                                        }
+                                    },
+                                )
+                            }.onSuccess { (apkFile, updatedAcc) ->
+                                store.upsertAccount(updatedAcc)
+                                reloadLocal()
+                                downloadingUpdate = false
+                                showUpdateDialog = false
+                                installApkFile(context, apkFile) { msg -> toast.show(msg) }
+                            }.onFailure { e ->
+                                downloadingUpdate = false
+                                toast.show(e.message ?: "下载失败")
+                            }
+                        }
+                    },
+                )
+            },
+        )
+
         MochiToastHost(toast)
     }
 }
@@ -253,6 +413,9 @@ private fun HomeScreen(
     onOpenSecurity: () -> Unit,
     onOpenDevices: () -> Unit,
     onOpenHistory: () -> Unit,
+    updateInfo: AppUpdateInfo?,
+    checkingUpdate: Boolean,
+    onCheckUpdate: () -> Unit,
     onRequestSignOut: () -> Unit,
 ) {
     MochiLazyCompactTitleScaffold(
@@ -369,6 +532,22 @@ private fun HomeScreen(
                     chevron = true,
                     leading = { MochiLucideIcon("history") },
                     onClick = onOpenHistory,
+                )
+                MochiListRow(
+                    title = "检查更新",
+                    subtitle = if (updateInfo?.available == true && updateInfo.hasUpdate) {
+                        "发现新版本 v${updateInfo.versionName}"
+                    } else {
+                        "当前版本 v${BuildConfig.VERSION_NAME}"
+                    },
+                    value = when {
+                        checkingUpdate -> "检查中…"
+                        updateInfo?.available == true && updateInfo.hasUpdate -> "有更新"
+                        else -> "v${BuildConfig.VERSION_NAME}"
+                    },
+                    chevron = true,
+                    leading = { MochiLucideIcon("download") },
+                    onClick = onCheckUpdate,
                 )
             }
         }
@@ -1049,4 +1228,24 @@ private fun routeTitle(route: String): String = when (route) {
     RouteDevices -> "在线设备"
     RouteHistory -> "授权记录"
     else -> route
+}
+
+private fun installApkFile(context: Context, apkFile: File, onToast: (String) -> Unit) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+        onToast("请先授予“安装未知应用”权限后重试")
+        val settingsIntent = Intent(
+            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+            Uri.parse("package:${context.packageName}"),
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(settingsIntent) }
+        return
+    }
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apkFile)
+    val installIntent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(uri, "application/vnd.android.package-archive")
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    runCatching { context.startActivity(installIntent) }
+        .onFailure { onToast("无法拉起系统安装器：${it.message}") }
 }
