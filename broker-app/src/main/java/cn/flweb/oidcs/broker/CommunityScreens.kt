@@ -42,6 +42,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toPersistentList
@@ -133,35 +134,62 @@ fun CommunityHomeTab(
         },
     ) {
         if (boards.isNotEmpty()) {
-            item(key = "boards_section") {
-                MochiListSection(header = "社区栏目") {
-                    boards.forEach { board ->
-                        val iconUrl = resolveCommunityUrl(serverUrl, board.iconUrl)
-                        MochiListRow(
-                            title = board.name,
-                            subtitle = buildString {
-                                if (board.description.isNotBlank()) append(board.description)
-                                if (board.categories.isNotEmpty()) {
-                                    if (isNotEmpty()) append(" · ")
-                                    append(board.categories.joinToString(" / ") { it.name })
-                                }
-                            },
-                            value = "${board.postCount} 帖",
-                            chevron = true,
-                            leading = {
+            item(key = "boards_strip") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp, bottom = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "社区栏目",
+                        style = MochiTheme.textStyles.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MochiTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        boards.forEach { board ->
+                            val iconUrl = resolveCommunityUrl(serverUrl, board.iconUrl)
+                            Column(
+                                modifier = Modifier
+                                    .width(96.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(MochiTheme.colorScheme.surface)
+                                    .clickable { onOpenBoard(board) }
+                                    .padding(horizontal = 10.dp, vertical = 12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
                                 if (iconUrl.isNotBlank()) {
                                     BrokerAvatar(
                                         avatarUrl = iconUrl,
                                         initials = board.name.take(1),
-                                        size = 36.dp,
+                                        size = 42.dp,
                                         api = api,
                                     )
                                 } else {
-                                    MochiAvatar(initials = board.name.take(1), size = 36.dp)
+                                    MochiAvatar(initials = board.name.take(1), size = 42.dp)
                                 }
-                            },
-                            onClick = { onOpenBoard(board) },
-                        )
+                                Text(
+                                    text = board.name,
+                                    style = MochiTheme.textStyles.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "${board.postCount} 帖",
+                                    style = MochiTheme.textStyles.bodySmall,
+                                    color = MochiTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -190,9 +218,18 @@ fun CommunityHomeTab(
             }
         } else {
             item(key = "posts_feed") {
-                MochiListSection(header = "最新帖子") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
                     posts.forEach { post ->
-                        PostRowItem(post = post, onClick = { onOpenPost(post.id) })
+                        CommunityPostCard(
+                            post = post,
+                            api = api,
+                            onClick = { onOpenPost(post.id) },
+                        )
                     }
                 }
             }
@@ -201,19 +238,156 @@ fun CommunityHomeTab(
 }
 
 @Composable
-private fun PostRowItem(post: CommunityPost, onClick: () -> Unit) {
-    val prefix = if (post.pinned) "[置顶] " else ""
-    val adminTag = if (post.authorIsAdmin) " · 管理员" else ""
-    MochiListRow(
-        title = "$prefix${post.title}",
-        subtitle = "${post.boardName} / ${post.categoryName} · ${post.authorUsername} Lv.${post.authorLevel}$adminTag",
-        value = "${post.replyCount}评 · ${post.likeCount}赞",
-        chevron = true,
-        leading = {
-            MochiLucideIcon(if (post.pinned) "pin" else "file-text")
-        },
-        onClick = onClick,
-    )
+fun CommunityPostCard(
+    post: CommunityPost,
+    api: OidcsApiClient,
+    onClick: () -> Unit,
+) {
+    val excerpt = remember(post.content) { stripMarkdownExcerpt(post.content) }
+    val firstImgUrl = remember(post.content) { extractFirstMarkdownImage(post.content) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(MochiTheme.colorScheme.surface)
+            .clickable(onClick = onClick)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        // 作者头栏
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            BrokerAvatar(
+                avatarUrl = post.authorAvatarUrl,
+                initials = PkceUtils.initialsOf(post.authorUsername.ifBlank { post.authorUid }),
+                size = 30.dp,
+                api = api,
+            )
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Text(
+                    text = post.authorUsername.ifBlank { post.authorUid },
+                    style = MochiTheme.textStyles.subhead.copy(fontWeight = FontWeight.Medium),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                LevelBadgePill(level = post.authorLevel)
+                if (post.authorIsAdmin) {
+                    SmallTagPill("管理", MochiTheme.colorScheme.primary)
+                }
+            }
+            if (post.pinned) {
+                SmallTagPill("置顶", Color(0xFFD97706))
+            } else if (post.status == "pending_review") {
+                SmallTagPill("审核中", MochiTheme.colorScheme.primary)
+            }
+            Text(
+                text = formatShortDate(post.createdAt),
+                style = MochiTheme.textStyles.bodySmall,
+                color = MochiTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        // 帖子标题
+        Text(
+            text = post.title,
+            style = MochiTheme.textStyles.navTitle.copy(fontWeight = FontWeight.SemiBold),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+
+        // 正文摘要
+        if (excerpt.isNotBlank()) {
+            Text(
+                text = excerpt,
+                style = MochiTheme.textStyles.subhead,
+                color = MochiTheme.colorScheme.onSurfaceVariant,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        // 首图预览
+        if (firstImgUrl != null) {
+            SafeMarkdownContent(
+                markdown = "![图片]($firstImgUrl)",
+                onLinkClick = {},
+            )
+        }
+
+        // 底部标签 + 互动计数
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (post.boardName.isNotBlank()) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MochiTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f))
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                ) {
+                    Text(
+                        text = if (post.categoryName.isNotBlank()) "# ${post.boardName} · ${post.categoryName}" else "# ${post.boardName}",
+                        style = MochiTheme.textStyles.bodySmall,
+                        color = MochiTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.weight(1f))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FeedStatChip("message-circle", post.replyCount)
+                FeedStatChip("thumbs-up", post.likeCount)
+                if (post.favoriteCount > 0) {
+                    FeedStatChip("star", post.favoriteCount)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FeedStatChip(icon: String, count: Int) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        MochiLucideIcon(icon, size = 14.dp, tint = MochiTheme.colorScheme.onSurfaceVariant)
+        Text(
+            text = "$count",
+            style = MochiTheme.textStyles.bodySmall,
+            color = MochiTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+private val previewImgRegex = Regex("""!\[[^\]]*\]\((https?://[^\s)]+)\)""")
+private val previewLinkRegex = Regex("""\[([^\]]+)\]\(https?://[^\s)]+\)""")
+
+private fun extractFirstMarkdownImage(md: String): String? =
+    previewImgRegex.find(md)?.groupValues?.getOrNull(1)
+
+private fun stripMarkdownExcerpt(md: String): String {
+    return md
+        .replace(previewImgRegex, "")
+        .replace(previewLinkRegex, "$1")
+        .replace(Regex("""```[\s\S]*?```"""), "[代码]")
+        .replace(Regex("""[#>*`~_-]+"""), " ")
+        .replace(Regex("""\s+"""), " ")
+        .trim()
+        .take(120)
 }
 
 @Composable
@@ -343,9 +517,18 @@ fun BoardDetailScreen(
             }
         } else {
             item(key = "board_posts") {
-                MochiListSection(header = "帖子列表 (${posts.size})") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
                     posts.forEach { post ->
-                        PostRowItem(post = post, onClick = { onOpenPost(post.id) })
+                        CommunityPostCard(
+                            post = post,
+                            api = api,
+                            onClick = { onOpenPost(post.id) },
+                        )
                     }
                 }
             }

@@ -581,6 +581,8 @@ class OidcsApiClient {
         boardId: String = "",
         categoryId: String = "",
         query: String = "",
+        authorUid: String = "",
+        accessToken: String = "",
         page: Int = 1,
     ): List<CommunityPost> = withContext(Dispatchers.IO) {
         val base = BrokerStore.normalizeServerUrl(serverUrl)
@@ -588,11 +590,13 @@ class OidcsApiClient {
             if (boardId.isNotBlank()) add("board_id=${URLEncoder.encode(boardId, "UTF-8")}")
             if (categoryId.isNotBlank()) add("category_id=${URLEncoder.encode(categoryId, "UTF-8")}")
             if (query.isNotBlank()) add("q=${URLEncoder.encode(query.trim(), "UTF-8")}")
+            if (authorUid.isNotBlank()) add("author_uid=${URLEncoder.encode(authorUid, "UTF-8")}")
             add("page=$page")
             add("limit=30")
         }.joinToString("&")
-        val req = Request.Builder().url("$base/api/broker/community/posts?$params").get().build()
-        val body = execute(req)
+        val builder = Request.Builder().url("$base/api/broker/community/posts?$params").get()
+        if (accessToken.isNotBlank()) builder.header("Authorization", "Bearer $accessToken")
+        val body = execute(builder.build())
         json.decodeFromString<CommunityPostsResponse>(body).posts
     }
 

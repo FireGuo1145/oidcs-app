@@ -102,14 +102,16 @@ fun CommunitySearchScreen(
             }
         } else if (results.isNotEmpty()) {
             item(key = "search_results") {
-                MochiListSection(header = "搜索结果 (${results.size})") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
                     results.forEach { post ->
-                        MochiListRow(
-                            title = post.title,
-                            subtitle = "${post.boardName} / ${post.categoryName} · ${post.authorUsername} Lv.${post.authorLevel}",
-                            value = "${post.replyCount} 回复",
-                            chevron = true,
-                            leading = { MochiLucideIcon("file-text") },
+                        CommunityPostCard(
+                            post = post,
+                            api = api,
                             onClick = { onOpenPost(post.id) },
                         )
                     }
@@ -172,14 +174,16 @@ fun FavoritesScreen(
             }
         } else {
             item(key = "fav_list") {
-                MochiListSection(header = "收藏的帖子 (${posts.size})") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
                     posts.forEach { post ->
-                        MochiListRow(
-                            title = post.title,
-                            subtitle = "${post.boardName} / ${post.categoryName} · ${post.authorUsername} Lv.${post.authorLevel}",
-                            value = "${post.replyCount} 回复",
-                            chevron = true,
-                            leading = { MochiLucideIcon("star") },
+                        CommunityPostCard(
+                            post = post,
+                            api = api,
                             onClick = { onOpenPost(post.id) },
                         )
                     }

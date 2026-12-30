@@ -14,23 +14,35 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.launch
@@ -82,6 +94,7 @@ private const val RouteAdminReview = "admin_review"
 private const val RouteCheckIn = "checkin"
 private const val RouteLevelGrowth = "level_growth"
 private const val RoutePointsLedger = "points_ledger"
+private const val RouteSettings = "settings"
 private const val RouteAccounts = "accounts"
 private const val RouteProfile = "profile"
 private const val RouteSecurity = "security"
@@ -262,15 +275,13 @@ private fun BrokerAppRoot(store: BrokerStore, api: OidcsApiClient) {
                         )
 
                         else -> MeTab(
-                            accountsCount = accounts.size,
+                            serverUrl = serverUrl,
                             activeAccount = activeAccount,
                             communityStats = communityStats,
                             draftsCount = store.getDrafts().size,
                             browsingCount = store.getBrowsingHistory().size,
-                            historyCount = history.size,
+                            store = store,
                             api = api,
-                            updateInfo = updateInfo,
-                            checkingUpdate = checkingUpdate,
                             onOpenQrScan = {
                                 if (activeAccount == null) {
                                     toast.show("请先登录账号再扫码")
@@ -279,7 +290,9 @@ private fun BrokerAppRoot(store: BrokerStore, api: OidcsApiClient) {
                                     context.startActivity(Intent(context, QrScanActivity::class.java))
                                 }
                             },
+                            onOpenSettings = { nav.push(RouteSettings) },
                             onOpenLogin = { launchWebViewLogin(true) },
+                            onOpenProfile = { nav.push(RouteProfile) },
                             onOpenCheckIn = { nav.push(RouteCheckIn) },
                             onOpenLevelGrowth = { nav.push(RouteLevelGrowth) },
                             onOpenPointsLedger = { nav.push(RoutePointsLedger) },
@@ -295,18 +308,42 @@ private fun BrokerAppRoot(store: BrokerStore, api: OidcsApiClient) {
                             onOpenDrafts = { nav.push(RouteDrafts) },
                             onOpenBrowsingHistory = { nav.push(RouteBrowsingHistory) },
                             onOpenAdminReview = { nav.push(RouteAdminReview) },
-                            onOpenAccounts = { nav.push(RouteAccounts) },
-                            onOpenProfile = { nav.push(RouteProfile) },
-                            onOpenSecurity = { nav.push(RouteSecurity) },
-                            onOpenDevices = { nav.push(RouteDevices) },
-                            onOpenHistory = {
-                                history = store.getHistory()
-                                nav.push(RouteHistory)
+                            onOpenPost = { postId ->
+                                selectedPostId = postId
+                                nav.push(RoutePostDetail)
                             },
-                            onCheckUpdate = { checkUpdate(manual = true) },
+                            onOpenComposer = {
+                                if (activeAccount == null) {
+                                    toast.show("发帖请先登录账号")
+                                    launchWebViewLogin(true)
+                                } else {
+                                    editingPost = null
+                                    editingDraft = null
+                                    composerInitialBoardId = ""
+                                    nav.push(RouteComposer)
+                                }
+                            },
                         )
                     }
                 }
+
+                RouteSettings -> SettingsScreen(
+                    accountsCount = accounts.size,
+                    activeAccount = activeAccount,
+                    historyCount = history.size,
+                    updateInfo = updateInfo,
+                    checkingUpdate = checkingUpdate,
+                    navigationIcon = back,
+                    onOpenAccounts = { nav.push(RouteAccounts) },
+                    onOpenProfile = { nav.push(RouteProfile) },
+                    onOpenSecurity = { nav.push(RouteSecurity) },
+                    onOpenDevices = { nav.push(RouteDevices) },
+                    onOpenHistory = {
+                        history = store.getHistory()
+                        nav.push(RouteHistory)
+                    },
+                    onCheckUpdate = { checkUpdate(manual = true) },
+                )
 
                 RouteSearch -> CommunitySearchScreen(
                     serverUrl = serverUrl,
@@ -946,17 +983,17 @@ private fun AppsCatalogTab(
 
 @Composable
 private fun MeTab(
-    accountsCount: Int,
+    serverUrl: String,
     activeAccount: BrokerAccount?,
     communityStats: CommunityMeStats?,
     draftsCount: Int,
     browsingCount: Int,
-    historyCount: Int,
+    store: BrokerStore,
     api: OidcsApiClient,
-    updateInfo: AppUpdateInfo?,
-    checkingUpdate: Boolean,
     onOpenQrScan: () -> Unit,
+    onOpenSettings: () -> Unit,
     onOpenLogin: () -> Unit,
+    onOpenProfile: () -> Unit,
     onOpenCheckIn: () -> Unit,
     onOpenLevelGrowth: () -> Unit,
     onOpenPointsLedger: () -> Unit,
@@ -966,6 +1003,354 @@ private fun MeTab(
     onOpenDrafts: () -> Unit,
     onOpenBrowsingHistory: () -> Unit,
     onOpenAdminReview: () -> Unit,
+    onOpenPost: (String) -> Unit,
+    onOpenComposer: () -> Unit,
+) {
+    var feedTab by remember { mutableIntStateOf(0) } // 0 = 我的帖子, 1 = 我的收藏
+    var myPosts by remember { mutableStateOf<List<CommunityPost>>(emptyList()) }
+    var favPosts by remember { mutableStateOf<List<CommunityPost>>(emptyList()) }
+    var loadingFeed by remember { mutableStateOf(false) }
+
+    LaunchedEffect(activeAccount?.user?.uid, feedTab) {
+        val acc = activeAccount ?: run {
+            myPosts = emptyList()
+            favPosts = emptyList()
+            return@LaunchedEffect
+        }
+        loadingFeed = true
+        if (feedTab == 0) {
+            runCatching {
+                api.fetchCommunityPosts(
+                    serverUrl = serverUrl,
+                    authorUid = "me",
+                    accessToken = acc.accessToken,
+                )
+            }.onSuccess { myPosts = it }
+        } else {
+            runCatching { api.fetchFavorites(acc, store) }
+                .onSuccess { (list, _) -> favPosts = list }
+        }
+        loadingFeed = false
+    }
+
+    MochiLazyCompactTitleScaffold(
+        title = "我的",
+        actions = {
+            MochiBarGroup(navId = "me.actions") {
+                MochiBarGroupItem(
+                    onClick = onOpenQrScan,
+                    modifier = Modifier.semantics { contentDescription = "扫一扫" },
+                    navId = "me.scan",
+                    contentKey = "scan",
+                ) {
+                    MochiLucideIcon("scan-line")
+                }
+                MochiBarGroupItem(
+                    onClick = onOpenSettings,
+                    modifier = Modifier.semantics { contentDescription = "设置" },
+                    navId = "me.settings",
+                    contentKey = "settings",
+                ) {
+                    MochiLucideIcon("settings")
+                }
+            }
+        },
+    ) {
+        // 个人主页头卡（头像、昵称、Lv.X、签名、签到按钮 + 4栏数据）
+        item(key = "me_profile_card") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(MochiTheme.colorScheme.surface)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                if (activeAccount != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(modifier = Modifier.clickable(onClick = onOpenProfile)) {
+                            BrokerAvatar(
+                                avatarUrl = activeAccount.user.avatarUrl,
+                                initials = PkceUtils.initialsOf(activeAccount.user.username.ifBlank { activeAccount.user.uid }),
+                                size = 60.dp,
+                                api = api,
+                            )
+                        }
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable(onClick = onOpenProfile),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = activeAccount.user.username.ifBlank { activeAccount.user.uid },
+                                    style = MochiTheme.textStyles.titleLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color(0xFF2563EB).copy(alpha = 0.14f))
+                                        .clickable(onClick = onOpenLevelGrowth)
+                                        .padding(horizontal = 6.dp, vertical = 1.dp),
+                                ) {
+                                    Text(
+                                        text = "Lv.${communityStats?.level ?: 1}",
+                                        style = MochiTheme.textStyles.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = Color(0xFF2563EB),
+                                    )
+                                }
+                            }
+                            Text(
+                                text = activeAccount.user.signature.ifBlank { "这个人很懒，还没有写签名" },
+                                style = MochiTheme.textStyles.bodySmall,
+                                color = MochiTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+
+                        // 右侧签到胶囊
+                        val checked = communityStats?.checkedInToday == true
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(
+                                    if (checked) MochiTheme.colorScheme.surfaceVariant
+                                    else MochiTheme.colorScheme.primary,
+                                )
+                                .clickable(onClick = onOpenCheckIn)
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Text(
+                                text = if (checked) "已签 #${communityStats?.todayRank ?: 1}" else "签到",
+                                style = MochiTheme.textStyles.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (checked) MochiTheme.colorScheme.onSurfaceVariant else MochiTheme.colorScheme.onPrimary,
+                            )
+                        }
+                    }
+
+                    // 4 栏社区个人数据：关注 | 粉丝 | 积分 | 等级
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                    ) {
+                        ProfileMetricCell(
+                            value = "${communityStats?.followingCount ?: 0}",
+                            label = "关注",
+                            onClick = onOpenFollowing,
+                        )
+                        ProfileMetricCell(
+                            value = "${communityStats?.followerCount ?: 0}",
+                            label = "粉丝",
+                            onClick = onOpenFollowers,
+                        )
+                        ProfileMetricCell(
+                            value = "${communityStats?.points ?: 0}",
+                            label = "积分",
+                            onClick = onOpenPointsLedger,
+                        )
+                        ProfileMetricCell(
+                            value = "Lv.${communityStats?.level ?: 1}",
+                            label = "等级",
+                            onClick = onOpenLevelGrowth,
+                        )
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        MochiAvatar(initials = "ID", size = 58.dp)
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text("点击登录风梨社区", style = MochiTheme.textStyles.titleLarge)
+                            Text(
+                                text = "登录开启发帖、签到与关注互动",
+                                style = MochiTheme.textStyles.bodySmall,
+                                color = MochiTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        MochiButton(onClick = onOpenLogin) { Text("登录") }
+                    }
+                }
+            }
+        }
+
+        // 4 格快捷功能卡片（签到、收藏、草稿、浏览记录）
+        item(key = "me_shortcuts") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(MochiTheme.colorScheme.surface)
+                    .padding(vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+            ) {
+                ProfileShortcutTile("calendar-check", "签到", onClick = onOpenCheckIn)
+                ProfileShortcutTile("star", "收藏", onClick = onOpenFavorites)
+                ProfileShortcutTile("file-pen", if (draftsCount > 0) "草稿($draftsCount)" else "草稿", onClick = onOpenDrafts)
+                ProfileShortcutTile("clock", if (browsingCount > 0) "足迹($browsingCount)" else "足迹", onClick = onOpenBrowsingHistory)
+            }
+        }
+
+        // 管理员审核中心横条（仅管理员可见）
+        if (communityStats?.isAdmin == true) {
+            item(key = "me_admin_review") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MochiTheme.colorScheme.primary.copy(alpha = 0.10f))
+                        .clickable(onClick = onOpenAdminReview)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    MochiLucideIcon("shield-alert", size = 18.dp, tint = MochiTheme.colorScheme.primary)
+                    Text(
+                        text = "审核中心",
+                        style = MochiTheme.textStyles.subhead.copy(fontWeight = FontWeight.SemiBold),
+                        color = MochiTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = "${communityStats.pendingReviewCount} 项待处理 ›",
+                        style = MochiTheme.textStyles.bodySmall,
+                        color = MochiTheme.colorScheme.primary,
+                    )
+                }
+            }
+        }
+
+        // 个人主页内容流（我的帖子 / 我的收藏）
+        if (activeAccount != null) {
+            item(key = "me_feed_tabs") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                ) {
+                    Text(
+                        text = "我的帖子",
+                        style = MochiTheme.textStyles.navTitle.copy(
+                            fontWeight = if (feedTab == 0) FontWeight.Bold else FontWeight.Normal,
+                        ),
+                        color = if (feedTab == 0) MochiTheme.colorScheme.onSurface else MochiTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.clickable { feedTab = 0 },
+                    )
+                    Text(
+                        text = "我的收藏",
+                        style = MochiTheme.textStyles.navTitle.copy(
+                            fontWeight = if (feedTab == 1) FontWeight.Bold else FontWeight.Normal,
+                        ),
+                        color = if (feedTab == 1) MochiTheme.colorScheme.onSurface else MochiTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.clickable { feedTab = 1 },
+                    )
+                }
+            }
+
+            val displayPosts = if (feedTab == 0) myPosts else favPosts
+            if (loadingFeed && displayPosts.isEmpty()) {
+                item(key = "me_feed_loading") {
+                    MochiEmptyState(
+                        title = "加载中…",
+                        message = "",
+                        icon = { MochiLucideIcon("file-text", size = 32.dp) },
+                    )
+                }
+            } else if (displayPosts.isEmpty()) {
+                item(key = "me_feed_empty") {
+                    MochiEmptyState(
+                        title = if (feedTab == 0) "还没有发过帖子" else "还没有收藏帖子",
+                        message = if (feedTab == 0) "分享你的想法，发一篇帖子吧" else "在帖子详情底部点亮星标即可收藏",
+                        icon = { MochiLucideIcon(if (feedTab == 0) "square-pen" else "star", size = 32.dp) },
+                        action = if (feedTab == 0) {
+                            { MochiButton(onClick = onOpenComposer) { Text("去发帖") } }
+                        } else null,
+                    )
+                }
+            } else {
+                item(key = "me_feed_cards") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        displayPosts.forEach { post ->
+                            CommunityPostCard(
+                                post = post,
+                                api = api,
+                                onClick = { onOpenPost(post.id) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfileMetricCell(value: String, label: String, onClick: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            text = value,
+            style = MochiTheme.textStyles.navTitle.copy(fontWeight = FontWeight.Bold),
+        )
+        Text(
+            text = label,
+            style = MochiTheme.textStyles.bodySmall,
+            color = MochiTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun ProfileShortcutTile(icon: String, label: String, onClick: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        MochiLucideIcon(icon, size = 22.dp, tint = MochiTheme.colorScheme.primary)
+        Text(text = label, style = MochiTheme.textStyles.bodySmall)
+    }
+}
+
+@Composable
+private fun SettingsScreen(
+    accountsCount: Int,
+    activeAccount: BrokerAccount?,
+    historyCount: Int,
+    updateInfo: AppUpdateInfo?,
+    checkingUpdate: Boolean,
+    navigationIcon: @Composable () -> Unit,
     onOpenAccounts: () -> Unit,
     onOpenProfile: () -> Unit,
     onOpenSecurity: () -> Unit,
@@ -974,156 +1359,14 @@ private fun MeTab(
     onCheckUpdate: () -> Unit,
 ) {
     MochiLazyCompactTitleScaffold(
-        title = "我的",
-        actions = {
-            MochiBarIconButton(
-                onClick = onOpenQrScan,
-                modifier = Modifier.semantics { contentDescription = "扫一扫" },
-            ) {
-                MochiLucideIcon("scan-line")
-            }
-        },
+        title = "设置",
+        navigationIcon = navigationIcon,
     ) {
-        item(key = "me_hero") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 12.dp, bottom = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                if (activeAccount != null) {
-                    BrokerAvatar(
-                        avatarUrl = activeAccount.user.avatarUrl,
-                        initials = PkceUtils.initialsOf(activeAccount.user.username.ifBlank { activeAccount.user.uid }),
-                        size = 64.dp,
-                        api = api,
-                    )
-                    Text(
-                        text = activeAccount.user.username.ifBlank { activeAccount.user.uid },
-                        style = MochiTheme.textStyles.titleLarge,
-                    )
-                    val levelTag = communityStats?.let { "Lv.${it.level} · ${it.points} 积分" }
-                    Text(
-                        text = levelTag ?: activeAccount.user.email.ifBlank { "UID ${activeAccount.user.uid}" },
-                        style = MochiTheme.textStyles.subhead,
-                        color = MochiTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    MochiAvatar(initials = "ID", size = 64.dp)
-                    Text("尚未登录账号", style = MochiTheme.textStyles.titleLarge)
-                    Text(
-                        text = "登录账号后即可参与社区发帖、每日签到与代理授权",
-                        style = MochiTheme.textStyles.subhead,
-                        color = MochiTheme.colorScheme.onSurfaceVariant,
-                    )
-                    MochiButton(onClick = onOpenLogin) {
-                        Text("登录账号")
-                    }
-                }
-            }
-        }
-
-        item(key = "me_community_growth") {
-            MochiListSection(header = "签到与积分等级") {
-                MochiListRow(
-                    title = "每日签到",
-                    subtitle = when {
-                        activeAccount == null -> "登录后签到可领积分与经验值"
-                        communityStats?.checkedInToday == true ->
-                            "今日第 ${communityStats.todayRank} 位签到 · 连签 ${communityStats.streakDays} 天"
-                        communityStats != null ->
-                            "今日签到可得 +${communityStats.nextRewardPoints} 积分 / +${communityStats.nextRewardExp} 经验"
-                        else -> "连续签到 7 天享最高奖励"
-                    },
-                    value = if (communityStats?.checkedInToday == true) "已签到" else "去签到",
-                    chevron = true,
-                    leading = { MochiLucideIcon("calendar-check") },
-                    onClick = onOpenCheckIn,
-                )
-                MochiListRow(
-                    title = "等级成长",
-                    subtitle = if (communityStats != null) {
-                        "Lv.${communityStats.level} · 经验 ${communityStats.currentLevelExp}/${communityStats.nextLevelExp}"
-                    } else {
-                        "查看社区等级与升级进度"
-                    },
-                    value = communityStats?.let { "Lv.${it.level}" },
-                    chevron = true,
-                    leading = { MochiLucideIcon("trending-up") },
-                    onClick = onOpenLevelGrowth,
-                )
-                MochiListRow(
-                    title = "积分获取明细",
-                    subtitle = if (communityStats != null) {
-                        "当前积分 ${communityStats.points}"
-                    } else {
-                        "查看积分与经验变动记录"
-                    },
-                    value = communityStats?.let { "${it.points}" },
-                    chevron = true,
-                    leading = { MochiLucideIcon("coins") },
-                    onClick = onOpenPointsLedger,
-                )
-            }
-        }
-
-        item(key = "me_social_content") {
-            MochiListSection(header = "社区内容") {
-                if (activeAccount != null) {
-                    MochiListRow(
-                        title = "粉丝列表",
-                        value = "${communityStats?.followerCount ?: 0}",
-                        chevron = true,
-                        leading = { MochiLucideIcon("users") },
-                        onClick = onOpenFollowers,
-                    )
-                    MochiListRow(
-                        title = "我的关注",
-                        value = "${communityStats?.followingCount ?: 0}",
-                        chevron = true,
-                        leading = { MochiLucideIcon("user-check") },
-                        onClick = onOpenFollowing,
-                    )
-                    MochiListRow(
-                        title = "我的收藏",
-                        chevron = true,
-                        leading = { MochiLucideIcon("star") },
-                        onClick = onOpenFavorites,
-                    )
-                }
-                MochiListRow(
-                    title = "我的草稿",
-                    value = "$draftsCount/${BrokerStore.MAX_DRAFTS}",
-                    chevron = true,
-                    leading = { MochiLucideIcon("file-pen") },
-                    onClick = onOpenDrafts,
-                )
-                MochiListRow(
-                    title = "浏览记录",
-                    value = "$browsingCount",
-                    chevron = true,
-                    leading = { MochiLucideIcon("clock") },
-                    onClick = onOpenBrowsingHistory,
-                )
-                if (communityStats?.isAdmin == true) {
-                    MochiListRow(
-                        title = "审核中心",
-                        subtitle = "人工审核外站图片帖子与用户举报",
-                        value = if (communityStats.pendingReviewCount > 0) "${communityStats.pendingReviewCount} 待审" else "0",
-                        chevron = true,
-                        leading = { MochiLucideIcon("shield-alert") },
-                        onClick = onOpenAdminReview,
-                    )
-                }
-            }
-        }
-
-        item(key = "me_account_mgmt") {
-            MochiListSection(header = "账号与资料") {
+        item(key = "settings_account") {
+            MochiListSection(header = "账号与安全") {
                 MochiListRow(
                     title = "账号管理",
-                    subtitle = if (accountsCount > 0) "已登录 $accountsCount 个账号，支持切换与退出" else "登录或添加通行证账号",
+                    subtitle = if (accountsCount > 0) "已登录 $accountsCount 个账号，支持切换与退出" else "登录或添加账号",
                     value = if (accountsCount > 0) "$accountsCount" else "未登录",
                     chevron = true,
                     leading = { MochiLucideIcon("users") },
@@ -1155,8 +1398,8 @@ private fun MeTab(
             }
         }
 
-        item(key = "me_other") {
-            MochiListSection(header = "更多") {
+        item(key = "settings_other") {
+            MochiListSection(header = "代理与关于") {
                 MochiListRow(
                     title = "授权记录",
                     value = "$historyCount",
@@ -1922,6 +2165,7 @@ private fun routeTitle(route: String): String = when (route) {
     RouteCheckIn -> "每日签到"
     RouteLevelGrowth -> "等级成长"
     RoutePointsLedger -> "积分明细"
+    RouteSettings -> "设置"
     RouteAccounts -> "账号管理"
     RouteProfile -> "编辑资料"
     RouteSecurity -> "账号安全"
