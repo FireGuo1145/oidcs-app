@@ -30,6 +30,8 @@ sealed class ExchangeAuthResult {
 data class SecurityStatus(
     val newDeviceVerificationEnabled: Boolean,
     val maskedEmail: String,
+    val totpEnabled: Boolean = false,
+    val recoveryCodesRemaining: Int = 0,
 )
 
 class OidcsApiException(val statusCode: Int, val errorCode: String, message: String) : IOException(message)
@@ -251,8 +253,65 @@ class OidcsApiClient {
             SecurityStatus(
                 newDeviceVerificationEnabled = resp.setting.newDeviceVerificationEnabled,
                 maskedEmail = resp.maskedEmail,
+                totpEnabled = resp.totpEnabled,
+                recoveryCodesRemaining = resp.recoveryCodesRemaining,
             )
         }
+    }
+
+    suspend fun changePassword(
+        account: BrokerAccount,
+        store: BrokerStore,
+        oldPassword: String,
+        newPassword: String,
+    ): BrokerAccount {
+        val (_, updated) = withAutoRefresh(account, store) { active ->
+            val payload = buildJsonObject {
+                put("old_password", oldPassword)
+                put("new_password", newPassword)
+            }
+            val req = Request.Builder()
+                .url("${active.serverUrl}/api/broker/mobile/password")
+                .header("Authorization", "Bearer ${active.accessToken}")
+                .post(payload.toString().toRequestBody(jsonMedia))
+                .build()
+            execute(req)
+        }
+        return updated
+    }
+
+    suspend fun sendFreezeCode(account: BrokerAccount, store: BrokerStore): Pair<String, BrokerAccount> {
+        return withAutoRefresh(account, store) { active ->
+            val req = Request.Builder()
+                .url("${active.serverUrl}/api/broker/mobile/freeze/send-code")
+                .header("Authorization", "Bearer ${active.accessToken}")
+                .post("{}".toRequestBody(jsonMedia))
+                .build()
+            val body = execute(req)
+            val parsed = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+            parsed.stringField("masked_email")
+        }
+    }
+
+    suspend fun selfFreezeAccount(
+        account: BrokerAccount,
+        store: BrokerStore,
+        password: String,
+        emailCode: String,
+    ): BrokerAccount {
+        val (_, updated) = withAutoRefresh(account, store) { active ->
+            val payload = buildJsonObject {
+                put("password", password)
+                put("email_code", emailCode.trim())
+            }
+            val req = Request.Builder()
+                .url("${active.serverUrl}/api/broker/mobile/freeze")
+                .header("Authorization", "Bearer ${active.accessToken}")
+                .post(payload.toString().toRequestBody(jsonMedia))
+                .build()
+            execute(req)
+        }
+        return updated
     }
 
     suspend fun sendDisableSecurityCode(account: BrokerAccount, store: BrokerStore): BrokerAccount {
@@ -443,6 +502,8 @@ class OidcsApiClient {
     private data class SecurityResponse(
         val setting: SecuritySettingPayload = SecuritySettingPayload(),
         @SerialName("masked_email") val maskedEmail: String = "",
+        @SerialName("totp_enabled") val totpEnabled: Boolean = false,
+        @SerialName("recovery_codes_remaining") val recoveryCodesRemaining: Int = 0,
     )
 
     @Serializable

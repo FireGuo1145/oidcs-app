@@ -61,6 +61,7 @@ import java.util.Locale
 
 private const val RouteHome = "home"
 private const val RouteProfile = "profile"
+private const val RouteSecurity = "security"
 private const val RouteDevices = "devices"
 private const val RouteHistory = "history"
 
@@ -157,6 +158,7 @@ private fun BrokerAppRoot(store: BrokerStore, api: OidcsApiClient) {
                         }
                     },
                     onOpenProfile = { nav.push(RouteProfile) },
+                    onOpenSecurity = { nav.push(RouteSecurity) },
                     onOpenDevices = { nav.push(RouteDevices) },
                     onOpenHistory = {
                         history = store.getHistory()
@@ -174,6 +176,21 @@ private fun BrokerAppRoot(store: BrokerStore, api: OidcsApiClient) {
                     onSaved = {
                         reloadLocal()
                         toast.show("资料已保存")
+                        nav.pop()
+                    },
+                    onToast = { toast.show(it) },
+                )
+
+                RouteSecurity -> AccountSecurityScreen(
+                    activeAccount = activeAccount,
+                    store = store,
+                    api = api,
+                    navigationIcon = back,
+                    onOpenDevices = { nav.push(RouteDevices) },
+                    onFrozen = { uid ->
+                        store.removeAccount(uid)
+                        reloadLocal()
+                        toast.show("账号已冻结，全部设备已下线")
                         nav.pop()
                     },
                     onToast = { toast.show(it) },
@@ -234,6 +251,7 @@ private fun HomeScreen(
     onSelectAccount: (BrokerAccount) -> Unit,
     onSyncProfile: () -> Unit,
     onOpenProfile: () -> Unit,
+    onOpenSecurity: () -> Unit,
     onOpenDevices: () -> Unit,
     onOpenHistory: () -> Unit,
     onRequestSignOut: () -> Unit,
@@ -326,13 +344,20 @@ private fun HomeScreen(
                 if (activeAccount != null) {
                     MochiListRow(
                         title = "编辑账号资料",
-                        subtitle = activeAccount.user.signature.ifBlank { "修改用户名、签名与手机号" },
+                        subtitle = activeAccount.user.signature.ifBlank { "修改头像、用户名、签名与手机号" },
                         chevron = true,
                         leading = { MochiLucideIcon("user-pen") },
                         onClick = onOpenProfile,
                     )
                     MochiListRow(
-                        title = "在线设备与安全",
+                        title = "账号安全",
+                        subtitle = "新设备验证、修改密码与自助冻结",
+                        chevron = true,
+                        leading = { MochiLucideIcon("shield") },
+                        onClick = onOpenSecurity,
+                    )
+                    MochiListRow(
+                        title = "在线设备管理",
                         value = activeAccount.deviceName.ifBlank { "本机" },
                         chevron = true,
                         leading = { MochiLucideIcon("smartphone") },
@@ -504,6 +529,282 @@ private fun ProfileEditScreen(
                     MochiListRow(title = "UID", value = user.uid)
                     MochiListRow(title = "绑定邮箱", value = user.email.ifBlank { "未绑定" })
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AccountSecurityScreen(
+    activeAccount: BrokerAccount?,
+    store: BrokerStore,
+    api: OidcsApiClient,
+    navigationIcon: @Composable () -> Unit,
+    onOpenDevices: () -> Unit,
+    onFrozen: (String) -> Unit,
+    onToast: (String) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var newDeviceVerifyEnabled by remember { mutableStateOf(true) }
+    var maskedEmail by remember { mutableStateOf("") }
+    var totpEnabled by remember { mutableStateOf(false) }
+    var recoveryRemaining by remember { mutableStateOf(0) }
+
+    var showDisableDialog by remember { mutableStateOf(false) }
+    var disableEmailCode by remember { mutableStateOf("") }
+
+    var showPasswordDialog by remember { mutableStateOf(false) }
+    var oldPassword by remember { mutableStateOf("") }
+    var newPassword by remember { mutableStateOf("") }
+
+    var showFreezeDialog by remember { mutableStateOf(false) }
+    var freezePassword by remember { mutableStateOf("") }
+    var freezeEmailCode by remember { mutableStateOf("") }
+    var freezing by remember { mutableStateOf(false) }
+
+    fun load() {
+        val acc = activeAccount ?: return
+        scope.launch {
+            runCatching { api.fetchSecurity(acc, store) }
+                .onSuccess { (sec, _) ->
+                    newDeviceVerifyEnabled = sec.newDeviceVerificationEnabled
+                    maskedEmail = sec.maskedEmail
+                    totpEnabled = sec.totpEnabled
+                    recoveryRemaining = sec.recoveryCodesRemaining
+                }
+                .onFailure { e -> onToast("加载安全设置失败：${e.message}") }
+        }
+    }
+
+    LaunchedEffect(activeAccount?.user?.uid) { load() }
+
+    MochiLazyCompactTitleScaffold(
+        title = "账号安全",
+        navigationIcon = navigationIcon,
+    ) {
+        if (activeAccount == null) {
+            item(key = "empty") {
+                MochiEmptyState(
+                    title = "未登录账号",
+                    message = "请先登录后再管理账号安全设置。",
+                    icon = { MochiLucideIcon("shield", size = 36.dp) },
+                )
+            }
+        } else {
+            item(key = "protection") {
+                MochiListSection(
+                    header = "登录与验证保护",
+                    footer = "开启新设备登录验证后，新手机端登录需验证绑定邮箱后才会加入在线设备。",
+                ) {
+                    MochiListRow(
+                        title = "新设备登录验证",
+                        subtitle = if (newDeviceVerifyEnabled) "已开启（推荐）" else "已关闭",
+                        leading = { MochiLucideIcon("shield-check") },
+                        trailing = {
+                            MochiSwitch(
+                                checked = newDeviceVerifyEnabled,
+                                onCheckedChange = { wantEnable ->
+                                    if (wantEnable) {
+                                        scope.launch {
+                                            runCatching { api.updateSecurity(activeAccount, store, true) }
+                                                .onSuccess { (enabled, _) ->
+                                                    newDeviceVerifyEnabled = enabled
+                                                    onToast("已开启新设备登录验证")
+                                                }
+                                                .onFailure { e -> onToast("设置失败：${e.message}") }
+                                        }
+                                    } else {
+                                        disableEmailCode = ""
+                                        showDisableDialog = true
+                                    }
+                                },
+                            )
+                        },
+                    )
+                    MochiListRow(
+                        title = "双因素认证 (TOTP)",
+                        subtitle = if (totpEnabled) "剩余可用恢复码 $recoveryRemaining 个" else "可在网页账户中心绑定认证器",
+                        value = if (totpEnabled) "已启用" else "未启用",
+                        leading = { MochiLucideIcon("key-round") },
+                    )
+                    MochiListRow(
+                        title = "修改登录密码",
+                        chevron = true,
+                        leading = { MochiLucideIcon("lock") },
+                        onClick = {
+                            oldPassword = ""
+                            newPassword = ""
+                            showPasswordDialog = true
+                        },
+                    )
+                    MochiListRow(
+                        title = "在线设备管理",
+                        value = activeAccount.deviceName.ifBlank { "本机" },
+                        chevron = true,
+                        leading = { MochiLucideIcon("smartphone") },
+                        onClick = onOpenDevices,
+                    )
+                }
+            }
+
+            item(key = "freeze") {
+                MochiListSection(
+                    header = "应急保护",
+                    footer = "冻结后立即下线全部网页与手机设备并阻止登录，随时可在登录页验证身份自助解冻。",
+                ) {
+                    MochiListButton(
+                        text = "自助冻结账号",
+                        destructive = true,
+                        centered = true,
+                        onClick = {
+                            freezePassword = ""
+                            freezeEmailCode = ""
+                            showFreezeDialog = true
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    MochiDialog(
+        visible = showDisableDialog,
+        onDismissRequest = { showDisableDialog = false },
+        title = "关闭新设备登录验证？",
+        message = "关闭前需要验证绑定邮箱 ${maskedEmail.ifBlank { "验证码" }}。",
+        actions = persistentListOf(
+            MochiDialogAction("取消", MochiDialogActionRole.Cancel),
+            MochiDialogAction("确认关闭", MochiDialogActionRole.Destructive) {
+                val acc = activeAccount ?: return@MochiDialogAction
+                scope.launch {
+                    runCatching { api.updateSecurity(acc, store, false, disableEmailCode) }
+                        .onSuccess { (enabled, _) ->
+                            newDeviceVerifyEnabled = enabled
+                            onToast("已关闭新设备登录验证")
+                        }
+                        .onFailure { e -> onToast("关闭失败：${e.message}") }
+                }
+            },
+        ),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            MochiTextField(
+                value = disableEmailCode,
+                onValueChange = { disableEmailCode = it.filter { ch -> ch.isDigit() }.take(6) },
+                placeholder = "6 位邮箱验证码",
+                leading = { MochiLucideIcon("mail", size = 18.dp) },
+            )
+            MochiButton(
+                onClick = {
+                    val acc = activeAccount ?: return@MochiButton
+                    scope.launch {
+                        runCatching { api.sendDisableSecurityCode(acc, store) }
+                            .onSuccess { onToast("验证码已发送至 $maskedEmail") }
+                            .onFailure { e -> onToast("发送失败：${e.message}") }
+                    }
+                },
+            ) {
+                Text("发送邮箱验证码")
+            }
+        }
+    }
+
+    MochiDialog(
+        visible = showPasswordDialog,
+        onDismissRequest = { showPasswordDialog = false },
+        title = "修改登录密码",
+        message = "新密码长度至少 6 位。",
+        actions = persistentListOf(
+            MochiDialogAction("取消", MochiDialogActionRole.Cancel),
+            MochiDialogAction("确认修改", MochiDialogActionRole.Primary) {
+                val acc = activeAccount ?: return@MochiDialogAction
+                if (oldPassword.isBlank() || newPassword.length < 6) {
+                    onToast("请填写旧密码且新密码不少于 6 位")
+                    return@MochiDialogAction
+                }
+                scope.launch {
+                    runCatching { api.changePassword(acc, store, oldPassword, newPassword) }
+                        .onSuccess { onToast("密码已修改") }
+                        .onFailure { e -> onToast("修改失败：${e.message}") }
+                }
+            },
+        ),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            MochiTextField(
+                value = oldPassword,
+                onValueChange = { oldPassword = it },
+                placeholder = "当前密码",
+                secure = true,
+                leading = { MochiLucideIcon("lock", size = 18.dp) },
+            )
+            MochiTextField(
+                value = newPassword,
+                onValueChange = { newPassword = it },
+                placeholder = "新密码（至少 6 位）",
+                secure = true,
+                leading = { MochiLucideIcon("key-round", size = 18.dp) },
+            )
+        }
+    }
+
+    MochiDialog(
+        visible = showFreezeDialog,
+        onDismissRequest = { if (!freezing) showFreezeDialog = false },
+        title = "确认自助冻结账号？",
+        message = "冻结后立即强制退出所有设备并禁止登录，验证当前密码和邮箱 ${maskedEmail.ifBlank { "" }} 后执行。",
+        actions = persistentListOf(
+            MochiDialogAction("取消", MochiDialogActionRole.Cancel),
+            MochiDialogAction(if (freezing) "冻结中" else "确认冻结", MochiDialogActionRole.Destructive) {
+                val acc = activeAccount ?: return@MochiDialogAction
+                if (freezePassword.isBlank() || freezeEmailCode.length != 6) {
+                    onToast("请输入当前密码和 6 位邮箱验证码")
+                    return@MochiDialogAction
+                }
+                freezing = true
+                scope.launch {
+                    runCatching { api.selfFreezeAccount(acc, store, freezePassword, freezeEmailCode) }
+                        .onSuccess {
+                            freezing = false
+                            showFreezeDialog = false
+                            onFrozen(acc.user.uid)
+                        }
+                        .onFailure { e ->
+                            freezing = false
+                            onToast("冻结失败：${e.message}")
+                        }
+                }
+            },
+        ),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            MochiTextField(
+                value = freezePassword,
+                onValueChange = { freezePassword = it },
+                placeholder = "当前账号密码",
+                secure = true,
+                leading = { MochiLucideIcon("lock", size = 18.dp) },
+            )
+            MochiTextField(
+                value = freezeEmailCode,
+                onValueChange = { freezeEmailCode = it.filter { ch -> ch.isDigit() }.take(6) },
+                placeholder = "6 位邮箱验证码",
+                leading = { MochiLucideIcon("mail", size = 18.dp) },
+            )
+            MochiButton(
+                onClick = {
+                    val acc = activeAccount ?: return@MochiButton
+                    scope.launch {
+                        runCatching { api.sendFreezeCode(acc, store) }
+                            .onSuccess { (email, _) ->
+                                if (email.isNotBlank()) maskedEmail = email
+                                onToast("验证码已发送至 ${email.ifBlank { maskedEmail }}")
+                            }
+                            .onFailure { e -> onToast("发送失败：${e.message}") }
+                    }
+                },
+            ) {
+                Text("发送邮箱验证码")
             }
         }
     }
@@ -745,7 +1046,8 @@ private fun HistoryScreen(
 private fun routeTitle(route: String): String = when (route) {
     RouteHome -> "风梨通行证"
     RouteProfile -> "编辑资料"
-    RouteDevices -> "在线设备与安全"
+    RouteSecurity -> "账号安全"
+    RouteDevices -> "在线设备"
     RouteHistory -> "授权记录"
     else -> route
 }
