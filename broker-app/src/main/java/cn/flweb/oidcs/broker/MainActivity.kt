@@ -125,6 +125,7 @@ private fun BrokerAppRoot(store: BrokerStore, api: OidcsApiClient) {
                     accounts = accounts,
                     activeAccount = activeAccount,
                     historyCount = history.size,
+                    api = api,
                     onOpenWebLogin = { launchWebViewLogin(true) },
                     onSelectAccount = { acc ->
                         store.setActiveUid(acc.user.uid)
@@ -159,6 +160,7 @@ private fun BrokerAppRoot(store: BrokerStore, api: OidcsApiClient) {
                     store = store,
                     api = api,
                     navigationIcon = back,
+                    onAccountUpdated = { reloadLocal() },
                     onSaved = {
                         reloadLocal()
                         toast.show("资料已保存")
@@ -216,6 +218,7 @@ private fun HomeScreen(
     accounts: List<BrokerAccount>,
     activeAccount: BrokerAccount?,
     historyCount: Int,
+    api: OidcsApiClient,
     onOpenWebLogin: () -> Unit,
     onSelectAccount: (BrokerAccount) -> Unit,
     onSyncProfile: () -> Unit,
@@ -246,9 +249,11 @@ private fun HomeScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 if (activeAccount != null) {
-                    MochiAvatar(
+                    BrokerAvatar(
+                        avatarUrl = activeAccount.user.avatarUrl,
                         initials = PkceUtils.initialsOf(activeAccount.user.username.ifBlank { activeAccount.user.uid }),
                         size = 64.dp,
+                        api = api,
                     )
                     Text(
                         text = activeAccount.user.username.ifBlank { activeAccount.user.uid },
@@ -344,15 +349,40 @@ private fun ProfileEditScreen(
     store: BrokerStore,
     api: OidcsApiClient,
     navigationIcon: @Composable () -> Unit,
+    onAccountUpdated: () -> Unit,
     onSaved: () -> Unit,
     onToast: (String) -> Unit,
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val user = activeAccount?.user
     var username by remember(user?.uid) { mutableStateOf(user?.username.orEmpty()) }
     var signature by remember(user?.uid) { mutableStateOf(user?.signature.orEmpty()) }
     var phone by remember(user?.uid) { mutableStateOf(user?.phone.orEmpty()) }
+    var avatarUrl by remember(user?.uid, user?.avatarUrl) { mutableStateOf(user?.avatarUrl.orEmpty()) }
     var saving by remember { mutableStateOf(false) }
+    var uploadingAvatar by remember { mutableStateOf(false) }
+
+    val pickAvatarLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        val acc = activeAccount ?: return@rememberLauncherForActivityResult
+        if (uri == null) return@rememberLauncherForActivityResult
+        uploadingAvatar = true
+        scope.launch {
+            runCatching {
+                val webpBytes = prepareAvatarWebPBytes(context, uri)
+                api.uploadAvatar(acc, store, webpBytes, "image/webp", "avatar.webp")
+            }.onSuccess { (freshUser, updatedAcc) ->
+                store.upsertAccount(updatedAcc.copy(user = freshUser))
+                avatarUrl = freshUser.avatarUrl
+                uploadingAvatar = false
+                onAccountUpdated()
+                onToast("头像已更新")
+            }.onFailure { e ->
+                uploadingAvatar = false
+                onToast("头像上传失败：${e.message}")
+            }
+        }
+    }
 
     fun save() {
         val acc = activeAccount ?: return
@@ -396,6 +426,28 @@ private fun ProfileEditScreen(
                 )
             }
         } else {
+            item(key = "avatar") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 12.dp, bottom = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    BrokerAvatar(
+                        avatarUrl = avatarUrl,
+                        initials = PkceUtils.initialsOf(username.ifBlank { user.uid }),
+                        size = 76.dp,
+                        api = api,
+                    )
+                    MochiButton(
+                        onClick = { pickAvatarLauncher.launch("image/*") },
+                        enabled = !uploadingAvatar,
+                    ) {
+                        Text(if (uploadingAvatar) "正在上传头像" else "更换头像")
+                    }
+                }
+            }
             item(key = "form") {
                 MochiListSection(
                     header = "基础资料",

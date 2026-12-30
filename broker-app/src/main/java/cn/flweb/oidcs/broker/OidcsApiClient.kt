@@ -11,6 +11,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -200,6 +201,42 @@ class OidcsApiClient {
             val body = execute(req)
             json.decodeFromString<MeResponse>(body).user
         }
+    }
+
+    suspend fun uploadAvatar(
+        account: BrokerAccount,
+        store: BrokerStore,
+        imageBytes: ByteArray,
+        mimeType: String = "image/webp",
+        fileName: String = "avatar.webp",
+    ): Pair<BrokerUser, BrokerAccount> {
+        return withAutoRefresh(account, store) { active ->
+            val multipart = MultipartBody.Builder()
+                .setType(MultipartBody.FORM)
+                .addFormDataPart(
+                    "avatar",
+                    fileName,
+                    imageBytes.toRequestBody(mimeType.toMediaType()),
+                )
+                .build()
+            val req = Request.Builder()
+                .url("${active.serverUrl}/api/broker/mobile/avatar")
+                .header("Authorization", "Bearer ${active.accessToken}")
+                .post(multipart)
+                .build()
+            val body = execute(req)
+            json.decodeFromString<MeResponse>(body).user
+        }
+    }
+
+    suspend fun fetchBytes(url: String): ByteArray? = withContext(Dispatchers.IO) {
+        runCatching {
+            val req = Request.Builder().url(url).get().build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use null
+                resp.body?.bytes()
+            }
+        }.getOrNull()
     }
 
     suspend fun fetchSecurity(account: BrokerAccount, store: BrokerStore): Pair<SecurityStatus, BrokerAccount> {
