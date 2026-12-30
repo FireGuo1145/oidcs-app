@@ -73,6 +73,12 @@ private const val RouteHome = "home"
 private const val RouteBoard = "board"
 private const val RoutePostDetail = "post_detail"
 private const val RouteComposer = "composer"
+private const val RouteSearch = "search"
+private const val RouteFavorites = "favorites"
+private const val RouteFollows = "follows"
+private const val RouteDrafts = "drafts"
+private const val RouteBrowsingHistory = "browsing_history"
+private const val RouteAdminReview = "admin_review"
 private const val RouteCheckIn = "checkin"
 private const val RouteLevelGrowth = "level_growth"
 private const val RoutePointsLedger = "points_ledger"
@@ -120,6 +126,9 @@ private fun BrokerAppRoot(store: BrokerStore, api: OidcsApiClient) {
     var selectedBoard by remember { mutableStateOf<CommunityBoard?>(null) }
     var selectedPostId by remember { mutableStateOf("") }
     var composerInitialBoardId by remember { mutableStateOf("") }
+    var editingPost by remember { mutableStateOf<CommunityPost?>(null) }
+    var editingDraft by remember { mutableStateOf<DraftPost?>(null) }
+    var followInitialTab by remember { mutableStateOf(0) }
     var communityStats by remember { mutableStateOf<CommunityMeStats?>(null) }
 
     val activeAccount = accounts.firstOrNull { it.user.uid == activeUid } ?: accounts.firstOrNull()
@@ -208,6 +217,7 @@ private fun BrokerAppRoot(store: BrokerStore, api: OidcsApiClient) {
                             serverUrl = serverUrl,
                             activeAccount = activeAccount,
                             api = api,
+                            onOpenSearch = { nav.push(RouteSearch) },
                             onOpenQrScan = {
                                 if (activeAccount == null) {
                                     toast.show("请先登录账号再扫码")
@@ -229,6 +239,8 @@ private fun BrokerAppRoot(store: BrokerStore, api: OidcsApiClient) {
                                     toast.show("发帖请先登录账号")
                                     launchWebViewLogin(true)
                                 } else {
+                                    editingPost = null
+                                    editingDraft = null
                                     composerInitialBoardId = ""
                                     nav.push(RouteComposer)
                                 }
@@ -253,6 +265,8 @@ private fun BrokerAppRoot(store: BrokerStore, api: OidcsApiClient) {
                             accountsCount = accounts.size,
                             activeAccount = activeAccount,
                             communityStats = communityStats,
+                            draftsCount = store.getDrafts().size,
+                            browsingCount = store.getBrowsingHistory().size,
                             historyCount = history.size,
                             api = api,
                             updateInfo = updateInfo,
@@ -269,6 +283,18 @@ private fun BrokerAppRoot(store: BrokerStore, api: OidcsApiClient) {
                             onOpenCheckIn = { nav.push(RouteCheckIn) },
                             onOpenLevelGrowth = { nav.push(RouteLevelGrowth) },
                             onOpenPointsLedger = { nav.push(RoutePointsLedger) },
+                            onOpenFavorites = { nav.push(RouteFavorites) },
+                            onOpenFollowers = {
+                                followInitialTab = 0
+                                nav.push(RouteFollows)
+                            },
+                            onOpenFollowing = {
+                                followInitialTab = 1
+                                nav.push(RouteFollows)
+                            },
+                            onOpenDrafts = { nav.push(RouteDrafts) },
+                            onOpenBrowsingHistory = { nav.push(RouteBrowsingHistory) },
+                            onOpenAdminReview = { nav.push(RouteAdminReview) },
                             onOpenAccounts = { nav.push(RouteAccounts) },
                             onOpenProfile = { nav.push(RouteProfile) },
                             onOpenSecurity = { nav.push(RouteSecurity) },
@@ -281,6 +307,73 @@ private fun BrokerAppRoot(store: BrokerStore, api: OidcsApiClient) {
                         )
                     }
                 }
+
+                RouteSearch -> CommunitySearchScreen(
+                    serverUrl = serverUrl,
+                    api = api,
+                    navigationIcon = back,
+                    onOpenPost = { postId ->
+                        selectedPostId = postId
+                        nav.push(RoutePostDetail)
+                    },
+                    onToast = { toast.show(it) },
+                )
+
+                RouteFavorites -> FavoritesScreen(
+                    activeAccount = activeAccount,
+                    store = store,
+                    api = api,
+                    navigationIcon = back,
+                    onRequireLogin = { launchWebViewLogin(true) },
+                    onOpenPost = { postId ->
+                        selectedPostId = postId
+                        nav.push(RoutePostDetail)
+                    },
+                    onAccountUpdated = { reloadLocal() },
+                    onToast = { toast.show(it) },
+                )
+
+                RouteFollows -> FollowListScreen(
+                    initialTab = followInitialTab,
+                    activeAccount = activeAccount,
+                    store = store,
+                    api = api,
+                    navigationIcon = back,
+                    onRequireLogin = { launchWebViewLogin(true) },
+                    onAccountUpdated = { reloadLocal() },
+                    onToast = { toast.show(it) },
+                )
+
+                RouteDrafts -> DraftsScreen(
+                    store = store,
+                    navigationIcon = back,
+                    onEditDraft = { draft ->
+                        editingPost = null
+                        editingDraft = draft
+                        composerInitialBoardId = draft.boardId
+                        nav.push(RouteComposer)
+                    },
+                    onToast = { toast.show(it) },
+                )
+
+                RouteBrowsingHistory -> BrowsingHistoryScreen(
+                    store = store,
+                    navigationIcon = back,
+                    onOpenPost = { postId ->
+                        selectedPostId = postId
+                        nav.push(RoutePostDetail)
+                    },
+                    onToast = { toast.show(it) },
+                )
+
+                RouteAdminReview -> AdminReviewScreen(
+                    activeAccount = activeAccount,
+                    store = store,
+                    api = api,
+                    navigationIcon = back,
+                    onAccountUpdated = { reloadLocal() },
+                    onToast = { toast.show(it) },
+                )
 
                 RouteBoard -> {
                     val board = selectedBoard
@@ -300,6 +393,8 @@ private fun BrokerAppRoot(store: BrokerStore, api: OidcsApiClient) {
                                     toast.show("发帖请先登录账号")
                                     launchWebViewLogin(true)
                                 } else {
+                                    editingPost = null
+                                    editingDraft = null
                                     composerInitialBoardId = bId
                                     nav.push(RouteComposer)
                                 }
@@ -316,7 +411,25 @@ private fun BrokerAppRoot(store: BrokerStore, api: OidcsApiClient) {
                     isAdmin = communityStats?.isAdmin == true,
                     store = store,
                     api = api,
-                    navigationIcon = back,
+                    onBack = { nav.pop() },
+                    onOpenSearch = { nav.push(RouteSearch) },
+                    onOpenComposer = {
+                        if (activeAccount == null) {
+                            toast.show("发帖请先登录账号")
+                            launchWebViewLogin(true)
+                        } else {
+                            editingPost = null
+                            editingDraft = null
+                            composerInitialBoardId = ""
+                            nav.push(RouteComposer)
+                        }
+                    },
+                    onEditPost = { p ->
+                        editingPost = p
+                        editingDraft = null
+                        composerInitialBoardId = p.boardId
+                        nav.push(RouteComposer)
+                    },
                     onRequireLogin = { launchWebViewLogin(true) },
                     onDeleted = { nav.pop() },
                     onAccountUpdated = { reloadLocal() },
@@ -326,12 +439,16 @@ private fun BrokerAppRoot(store: BrokerStore, api: OidcsApiClient) {
                 RouteComposer -> MarkdownComposerScreen(
                     serverUrl = serverUrl,
                     initialBoardId = composerInitialBoardId,
+                    editingPost = editingPost,
+                    editingDraft = editingDraft,
                     activeAccount = activeAccount,
                     store = store,
                     api = api,
                     navigationIcon = back,
                     onRequireLogin = { launchWebViewLogin(true) },
                     onPublished = { newPostId ->
+                        editingPost = null
+                        editingDraft = null
                         selectedPostId = newPostId
                         nav.pop()
                         nav.push(RoutePostDetail)
@@ -832,6 +949,8 @@ private fun MeTab(
     accountsCount: Int,
     activeAccount: BrokerAccount?,
     communityStats: CommunityMeStats?,
+    draftsCount: Int,
+    browsingCount: Int,
     historyCount: Int,
     api: OidcsApiClient,
     updateInfo: AppUpdateInfo?,
@@ -841,6 +960,12 @@ private fun MeTab(
     onOpenCheckIn: () -> Unit,
     onOpenLevelGrowth: () -> Unit,
     onOpenPointsLedger: () -> Unit,
+    onOpenFavorites: () -> Unit,
+    onOpenFollowers: () -> Unit,
+    onOpenFollowing: () -> Unit,
+    onOpenDrafts: () -> Unit,
+    onOpenBrowsingHistory: () -> Unit,
+    onOpenAdminReview: () -> Unit,
     onOpenAccounts: () -> Unit,
     onOpenProfile: () -> Unit,
     onOpenSecurity: () -> Unit,
@@ -940,6 +1065,57 @@ private fun MeTab(
                     leading = { MochiLucideIcon("coins") },
                     onClick = onOpenPointsLedger,
                 )
+            }
+        }
+
+        item(key = "me_social_content") {
+            MochiListSection(header = "社区内容") {
+                if (activeAccount != null) {
+                    MochiListRow(
+                        title = "粉丝列表",
+                        value = "${communityStats?.followerCount ?: 0}",
+                        chevron = true,
+                        leading = { MochiLucideIcon("users") },
+                        onClick = onOpenFollowers,
+                    )
+                    MochiListRow(
+                        title = "我的关注",
+                        value = "${communityStats?.followingCount ?: 0}",
+                        chevron = true,
+                        leading = { MochiLucideIcon("user-check") },
+                        onClick = onOpenFollowing,
+                    )
+                    MochiListRow(
+                        title = "我的收藏",
+                        chevron = true,
+                        leading = { MochiLucideIcon("star") },
+                        onClick = onOpenFavorites,
+                    )
+                }
+                MochiListRow(
+                    title = "我的草稿",
+                    value = "$draftsCount/${BrokerStore.MAX_DRAFTS}",
+                    chevron = true,
+                    leading = { MochiLucideIcon("file-pen") },
+                    onClick = onOpenDrafts,
+                )
+                MochiListRow(
+                    title = "浏览记录",
+                    value = "$browsingCount",
+                    chevron = true,
+                    leading = { MochiLucideIcon("clock") },
+                    onClick = onOpenBrowsingHistory,
+                )
+                if (communityStats?.isAdmin == true) {
+                    MochiListRow(
+                        title = "审核中心",
+                        subtitle = "人工审核外站图片帖子与用户举报",
+                        value = if (communityStats.pendingReviewCount > 0) "${communityStats.pendingReviewCount} 待审" else "0",
+                        chevron = true,
+                        leading = { MochiLucideIcon("shield-alert") },
+                        onClick = onOpenAdminReview,
+                    )
+                }
             }
         }
 
@@ -1737,6 +1913,12 @@ private fun routeTitle(route: String): String = when (route) {
     RouteBoard -> "社区栏目"
     RoutePostDetail -> "帖子详情"
     RouteComposer -> "发布帖子"
+    RouteSearch -> "搜索帖子"
+    RouteFavorites -> "我的收藏"
+    RouteFollows -> "关注与粉丝"
+    RouteDrafts -> "我的草稿"
+    RouteBrowsingHistory -> "浏览记录"
+    RouteAdminReview -> "审核中心"
     RouteCheckIn -> "每日签到"
     RouteLevelGrowth -> "等级成长"
     RoutePointsLedger -> "积分明细"

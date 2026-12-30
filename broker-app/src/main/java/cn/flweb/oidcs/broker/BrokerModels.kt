@@ -165,7 +165,15 @@ data class CommunityPost(
     val title: String = "",
     val content: String = "",
     val pinned: Boolean = false,
+    val status: String = "published",
+    @SerialName("reject_reason") val rejectReason: String = "",
     @SerialName("reply_count") val replyCount: Int = 0,
+    @SerialName("like_count") val likeCount: Int = 0,
+    @SerialName("favorite_count") val favoriteCount: Int = 0,
+    val liked: Boolean = false,
+    val favorited: Boolean = false,
+    @SerialName("author_following") val authorFollowing: Boolean = false,
+    @SerialName("share_url") val shareUrl: String = "",
     @SerialName("last_reply_at") val lastReplyAt: String = "",
     @SerialName("created_at") val createdAt: String = "",
 )
@@ -180,6 +188,8 @@ data class CommunityReply(
     @SerialName("author_level") val authorLevel: Int = 1,
     @SerialName("author_is_admin") val authorIsAdmin: Boolean = false,
     val content: String = "",
+    @SerialName("like_count") val likeCount: Int = 0,
+    val liked: Boolean = false,
     @SerialName("created_at") val createdAt: String = "",
 )
 
@@ -219,8 +229,59 @@ data class CommunityMeStats(
     @SerialName("next_reward_points") val nextRewardPoints: Int = 10,
     @SerialName("next_reward_exp") val nextRewardExp: Int = 15,
     @SerialName("streak_rewards") val streakRewards: List<StreakRewardRule> = emptyList(),
+    @SerialName("follower_count") val followerCount: Int = 0,
+    @SerialName("following_count") val followingCount: Int = 0,
+    @SerialName("pending_review_count") val pendingReviewCount: Int = 0,
     @SerialName("already_checked_in") val alreadyCheckedIn: Boolean = false,
     @SerialName("leveled_up") val leveledUp: Boolean = false,
+)
+
+@Serializable
+data class CommunityFollowUser(
+    val uid: String = "",
+    val username: String = "",
+    @SerialName("avatar_url") val avatarUrl: String = "",
+    val level: Int = 1,
+    @SerialName("is_following") val isFollowing: Boolean = false,
+)
+
+@Serializable
+data class CommunityReport(
+    val id: String = "",
+    @SerialName("reporter_uid") val reporterUid: String = "",
+    @SerialName("reporter_username") val reporterUsername: String = "",
+    @SerialName("target_type") val targetType: String = "",
+    @SerialName("target_id") val targetId: String = "",
+    val reason: String = "",
+    val status: String = "",
+    @SerialName("created_at") val createdAt: String = "",
+)
+
+@Serializable
+data class AdminReviewQueue(
+    @SerialName("pending_posts") val pendingPosts: List<CommunityPost> = emptyList(),
+    val reports: List<CommunityReport> = emptyList(),
+)
+
+@Serializable
+data class DraftPost(
+    val id: String = "",
+    val boardId: String = "",
+    val categoryId: String = "",
+    val title: String = "",
+    val content: String = "",
+    val rejectReason: String = "",
+    val updatedAtMs: Long = System.currentTimeMillis(),
+)
+
+@Serializable
+data class BrowsingHistoryItem(
+    val postId: String = "",
+    val title: String = "",
+    val boardName: String = "",
+    val categoryName: String = "",
+    val authorUsername: String = "",
+    val timestampMs: Long = System.currentTimeMillis(),
 )
 
 @Serializable

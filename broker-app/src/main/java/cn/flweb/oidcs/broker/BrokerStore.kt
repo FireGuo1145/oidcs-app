@@ -79,6 +79,54 @@ class BrokerStore(context: Context) {
         prefs.edit().remove(KEY_HISTORY).apply()
     }
 
+    fun getDrafts(): List<DraftPost> {
+        val raw = prefs.getString(KEY_DRAFTS, null) ?: return emptyList()
+        return runCatching { json.decodeFromString<List<DraftPost>>(raw) }.getOrDefault(emptyList())
+    }
+
+    /** 保存草稿（最多保留 10 个）；返回 false 表示已满 10 个且为新草稿。 */
+    fun saveDraft(draft: DraftPost, forceEvictOldest: Boolean = false): Boolean {
+        val current = getDrafts().toMutableList()
+        val existingIdx = if (draft.id.isNotBlank()) current.indexOfFirst { it.id == draft.id } else -1
+        val item = draft.copy(
+            id = draft.id.ifBlank { "draft_${UUID.randomUUID()}" },
+            updatedAtMs = System.currentTimeMillis(),
+        )
+        if (existingIdx >= 0) {
+            current.removeAt(existingIdx)
+            current.add(0, item)
+        } else {
+            if (current.size >= MAX_DRAFTS) {
+                if (!forceEvictOldest) return false
+                while (current.size >= MAX_DRAFTS) current.removeAt(current.lastIndex)
+            }
+            current.add(0, item)
+        }
+        prefs.edit().putString(KEY_DRAFTS, json.encodeToString(current)).apply()
+        return true
+    }
+
+    fun deleteDraft(id: String) {
+        val next = getDrafts().filterNot { it.id == id }
+        prefs.edit().putString(KEY_DRAFTS, json.encodeToString(next)).apply()
+    }
+
+    fun getBrowsingHistory(): List<BrowsingHistoryItem> {
+        val raw = prefs.getString(KEY_BROWSING_HISTORY, null) ?: return emptyList()
+        return runCatching { json.decodeFromString<List<BrowsingHistoryItem>>(raw) }.getOrDefault(emptyList())
+    }
+
+    fun recordBrowsingHistory(item: BrowsingHistoryItem) {
+        if (item.postId.isBlank()) return
+        val next = (listOf(item.copy(timestampMs = System.currentTimeMillis())) +
+            getBrowsingHistory().filterNot { it.postId == item.postId }).take(100)
+        prefs.edit().putString(KEY_BROWSING_HISTORY, json.encodeToString(next)).apply()
+    }
+
+    fun clearBrowsingHistory() {
+        prefs.edit().remove(KEY_BROWSING_HISTORY).apply()
+    }
+
     companion object {
         private const val PREFS_NAME = "oidcs_broker_store"
         private const val KEY_SERVER_URL = "server_url"
@@ -86,6 +134,9 @@ class BrokerStore(context: Context) {
         private const val KEY_ACCOUNTS = "accounts_json"
         private const val KEY_ACTIVE_UID = "active_uid"
         private const val KEY_HISTORY = "auth_history_json"
+        private const val KEY_DRAFTS = "community_drafts_json"
+        private const val KEY_BROWSING_HISTORY = "browsing_history_json"
+        const val MAX_DRAFTS = 10
 
         fun normalizeServerUrl(raw: String): String {
             val trimmed = raw.trim().trimEnd('/')

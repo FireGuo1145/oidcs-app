@@ -228,6 +228,95 @@ class WysiwygEditorState {
         if (it.type == WysiwygBlockType.Image) it.imageUrl.isBlank() else it.value.text.isBlank()
     }
 
+    /** 将已有 Markdown 帖子/草稿还原为所见即所得块（不在编辑区显示原始 Markdown 符号）。 */
+    fun loadFromMarkdown(markdown: String) {
+        blocks.clear()
+        val imgRegex = Regex("""^!\[([^\]]*)\]\((https?://[^\s)]+)\)$""")
+        val lines = markdown.replace("\r\n", "\n").split("\n")
+        var inCode = false
+        val codeBuf = StringBuilder()
+        for (line in lines) {
+            val trimmed = line.trim()
+            if (trimmed.startsWith("```")) {
+                if (inCode) {
+                    blocks.add(WysiwygBlock(type = WysiwygBlockType.Code, value = TextFieldValue(codeBuf.toString().trimEnd())))
+                    codeBuf.clear()
+                    inCode = false
+                } else {
+                    inCode = true
+                }
+                continue
+            }
+            if (inCode) {
+                codeBuf.append(line).append('\n')
+                continue
+            }
+            if (trimmed.isEmpty()) continue
+            val imgMatch = imgRegex.matchEntire(trimmed)
+            if (imgMatch != null) {
+                blocks.add(WysiwygBlock(type = WysiwygBlockType.Image, imageAlt = imgMatch.groupValues[1], imageUrl = imgMatch.groupValues[2]))
+                continue
+            }
+            val (type, rawText) = when {
+                trimmed.startsWith("# ") -> WysiwygBlockType.Heading1 to trimmed.removePrefix("# ").trim()
+                trimmed.startsWith("## ") -> WysiwygBlockType.Heading2 to trimmed.removePrefix("## ").trim()
+                trimmed.startsWith("### ") -> WysiwygBlockType.Heading2 to trimmed.removePrefix("### ").trim()
+                trimmed.startsWith("> ") -> WysiwygBlockType.Quote to trimmed.removePrefix("> ").trim()
+                trimmed.startsWith("- ") || trimmed.startsWith("* ") -> WysiwygBlockType.Bullet to trimmed.substring(2).trim()
+                else -> WysiwygBlockType.Paragraph to trimmed
+            }
+            val (plain, spans) = parseInlineSpans(rawText)
+            blocks.add(WysiwygBlock(type = type, value = TextFieldValue(plain), spans = spans))
+        }
+        if (inCode && codeBuf.isNotEmpty()) {
+            blocks.add(WysiwygBlock(type = WysiwygBlockType.Code, value = TextFieldValue(codeBuf.toString().trimEnd())))
+        }
+        if (blocks.isEmpty()) {
+            blocks.add(WysiwygBlock())
+        }
+        focusedIndex = 0
+    }
+
+    private fun parseInlineSpans(raw: String): Pair<String, List<InlineSpan>> {
+        val tokenRegex = Regex("""(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`|\[[^\]]+\]\(https?://[^\s)]+\))""")
+        val sb = StringBuilder()
+        val spans = mutableListOf<InlineSpan>()
+        var cursor = 0
+        for (m in tokenRegex.findAll(raw)) {
+            if (m.range.first > cursor) sb.append(raw.substring(cursor, m.range.first))
+            val tok = m.value
+            val start = sb.length
+            when {
+                tok.startsWith("**") && tok.endsWith("**") && tok.length > 4 -> {
+                    val inner = tok.substring(2, tok.length - 2)
+                    sb.append(inner)
+                    spans.add(InlineSpan(start, sb.length, InlineFormatKind.Bold))
+                }
+                tok.startsWith("*") && tok.endsWith("*") && tok.length > 2 -> {
+                    val inner = tok.substring(1, tok.length - 1)
+                    sb.append(inner)
+                    spans.add(InlineSpan(start, sb.length, InlineFormatKind.Italic))
+                }
+                tok.startsWith("`") && tok.endsWith("`") && tok.length > 2 -> {
+                    val inner = tok.substring(1, tok.length - 1)
+                    sb.append(inner)
+                    spans.add(InlineSpan(start, sb.length, InlineFormatKind.Code))
+                }
+                tok.startsWith("[") && tok.contains("](") && tok.endsWith(")") -> {
+                    val sep = tok.indexOf("](")
+                    val label = tok.substring(1, sep)
+                    val url = tok.substring(sep + 2, tok.length - 1)
+                    sb.append(label.ifBlank { url })
+                    spans.add(InlineSpan(start, sb.length, InlineFormatKind.Link, url))
+                }
+                else -> sb.append(tok)
+            }
+            cursor = m.range.last + 1
+        }
+        if (cursor < raw.length) sb.append(raw.substring(cursor))
+        return sb.toString() to spans
+    }
+
     fun toMarkdown(): String {
         val parts = mutableListOf<String>()
         for (block in blocks) {

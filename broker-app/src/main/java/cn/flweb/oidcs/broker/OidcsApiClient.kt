@@ -50,7 +50,13 @@ data class SecurityStatus(
     val recoveryCodesRemaining: Int = 0,
 )
 
-class OidcsApiException(val statusCode: Int, val errorCode: String, message: String) : IOException(message)
+class OidcsApiException(
+    val statusCode: Int,
+    val errorCode: String,
+    message: String,
+    val captchaRequired: Boolean = false,
+    val captchaUrl: String = "",
+) : IOException(message)
 
 class OidcsApiClient {
     private val client = OkHttpClient.Builder()
@@ -574,12 +580,14 @@ class OidcsApiClient {
         serverUrl: String,
         boardId: String = "",
         categoryId: String = "",
+        query: String = "",
         page: Int = 1,
     ): List<CommunityPost> = withContext(Dispatchers.IO) {
         val base = BrokerStore.normalizeServerUrl(serverUrl)
         val params = buildList {
             if (boardId.isNotBlank()) add("board_id=${URLEncoder.encode(boardId, "UTF-8")}")
             if (categoryId.isNotBlank()) add("category_id=${URLEncoder.encode(categoryId, "UTF-8")}")
+            if (query.isNotBlank()) add("q=${URLEncoder.encode(query.trim(), "UTF-8")}")
             add("page=$page")
             add("limit=30")
         }.joinToString("&")
@@ -591,13 +599,14 @@ class OidcsApiClient {
     suspend fun fetchCommunityPostDetail(
         serverUrl: String,
         postId: String,
+        accessToken: String = "",
     ): CommunityPostDetail = withContext(Dispatchers.IO) {
         val base = BrokerStore.normalizeServerUrl(serverUrl)
-        val req = Request.Builder()
+        val builder = Request.Builder()
             .url("$base/api/broker/community/posts/${URLEncoder.encode(postId, "UTF-8")}")
             .get()
-            .build()
-        val body = execute(req)
+        if (accessToken.isNotBlank()) builder.header("Authorization", "Bearer $accessToken")
+        val body = execute(builder.build())
         json.decodeFromString<CommunityPostDetail>(body)
     }
 
@@ -608,13 +617,15 @@ class OidcsApiClient {
         categoryId: String,
         title: String,
         content: String,
-    ): Pair<CommunityPost, BrokerAccount> {
+        recaptchaToken: String = "",
+    ): Pair<CreatePostResult, BrokerAccount> {
         return withAutoRefresh(account, store) { active ->
             val payload = buildJsonObject {
                 put("board_id", boardId)
                 put("category_id", categoryId)
                 put("title", title.trim())
                 put("content", content.trim())
+                if (recaptchaToken.isNotBlank()) put("recaptcha_token", recaptchaToken)
             }
             val req = Request.Builder()
                 .url("${active.serverUrl}/api/broker/community/posts")
@@ -622,8 +633,195 @@ class OidcsApiClient {
                 .post(payload.toString().toRequestBody(jsonMedia))
                 .build()
             val body = execute(req)
-            json.decodeFromString<CreatePostResponse>(body).post
+            val resp = json.decodeFromString<CreatePostResponse>(body)
+            CreatePostResult(resp.post, resp.pendingReview)
         }
+    }
+
+    suspend fun updateCommunityPost(
+        account: BrokerAccount,
+        store: BrokerStore,
+        postId: String,
+        boardId: String,
+        categoryId: String,
+        title: String,
+        content: String,
+        recaptchaToken: String = "",
+    ): Pair<CreatePostResult, BrokerAccount> {
+        return withAutoRefresh(account, store) { active ->
+            val payload = buildJsonObject {
+                put("board_id", boardId)
+                put("category_id", categoryId)
+                put("title", title.trim())
+                put("content", content.trim())
+                if (recaptchaToken.isNotBlank()) put("recaptcha_token", recaptchaToken)
+            }
+            val req = Request.Builder()
+                .url("${active.serverUrl}/api/broker/community/posts/${URLEncoder.encode(postId, "UTF-8")}")
+                .header("Authorization", "Bearer ${active.accessToken}")
+                .patch(payload.toString().toRequestBody(jsonMedia))
+                .build()
+            val body = execute(req)
+            val resp = json.decodeFromString<CreatePostResponse>(body)
+            CreatePostResult(resp.post, resp.pendingReview)
+        }
+    }
+
+    suspend fun togglePostLike(account: BrokerAccount, store: BrokerStore, postId: String): Pair<Pair<Boolean, Int>, BrokerAccount> {
+        return withAutoRefresh(account, store) { active ->
+            val req = Request.Builder()
+                .url("${active.serverUrl}/api/broker/community/posts/${URLEncoder.encode(postId, "UTF-8")}/like")
+                .header("Authorization", "Bearer ${active.accessToken}")
+                .post("{}".toRequestBody(jsonMedia))
+                .build()
+            val resp = json.decodeFromString<LikeResponse>(execute(req))
+            resp.liked to resp.likeCount
+        }
+    }
+
+    suspend fun toggleReplyLike(account: BrokerAccount, store: BrokerStore, replyId: String): Pair<Pair<Boolean, Int>, BrokerAccount> {
+        return withAutoRefresh(account, store) { active ->
+            val req = Request.Builder()
+                .url("${active.serverUrl}/api/broker/community/replies/${URLEncoder.encode(replyId, "UTF-8")}/like")
+                .header("Authorization", "Bearer ${active.accessToken}")
+                .post("{}".toRequestBody(jsonMedia))
+                .build()
+            val resp = json.decodeFromString<LikeResponse>(execute(req))
+            resp.liked to resp.likeCount
+        }
+    }
+
+    suspend fun togglePostFavorite(account: BrokerAccount, store: BrokerStore, postId: String): Pair<Pair<Boolean, Int>, BrokerAccount> {
+        return withAutoRefresh(account, store) { active ->
+            val req = Request.Builder()
+                .url("${active.serverUrl}/api/broker/community/posts/${URLEncoder.encode(postId, "UTF-8")}/favorite")
+                .header("Authorization", "Bearer ${active.accessToken}")
+                .post("{}".toRequestBody(jsonMedia))
+                .build()
+            val resp = json.decodeFromString<FavoriteResponse>(execute(req))
+            resp.favorited to resp.favoriteCount
+        }
+    }
+
+    suspend fun fetchFavorites(account: BrokerAccount, store: BrokerStore): Pair<List<CommunityPost>, BrokerAccount> {
+        return withAutoRefresh(account, store) { active ->
+            val req = Request.Builder()
+                .url("${active.serverUrl}/api/broker/community/favorites")
+                .header("Authorization", "Bearer ${active.accessToken}")
+                .get()
+                .build()
+            json.decodeFromString<CommunityPostsResponse>(execute(req)).posts
+        }
+    }
+
+    suspend fun toggleFollow(account: BrokerAccount, store: BrokerStore, targetUid: String): Pair<Pair<Boolean, Int>, BrokerAccount> {
+        return withAutoRefresh(account, store) { active ->
+            val req = Request.Builder()
+                .url("${active.serverUrl}/api/broker/community/users/${URLEncoder.encode(targetUid, "UTF-8")}/follow")
+                .header("Authorization", "Bearer ${active.accessToken}")
+                .post("{}".toRequestBody(jsonMedia))
+                .build()
+            val resp = json.decodeFromString<FollowResponse>(execute(req))
+            resp.following to resp.followerCount
+        }
+    }
+
+    suspend fun fetchFollowers(account: BrokerAccount, store: BrokerStore, targetUid: String = "me"): Pair<List<CommunityFollowUser>, BrokerAccount> {
+        return withAutoRefresh(account, store) { active ->
+            val req = Request.Builder()
+                .url("${active.serverUrl}/api/broker/community/users/${URLEncoder.encode(targetUid, "UTF-8")}/followers")
+                .header("Authorization", "Bearer ${active.accessToken}")
+                .get()
+                .build()
+            json.decodeFromString<FollowListResponse>(execute(req)).users
+        }
+    }
+
+    suspend fun fetchFollowing(account: BrokerAccount, store: BrokerStore, targetUid: String = "me"): Pair<List<CommunityFollowUser>, BrokerAccount> {
+        return withAutoRefresh(account, store) { active ->
+            val req = Request.Builder()
+                .url("${active.serverUrl}/api/broker/community/users/${URLEncoder.encode(targetUid, "UTF-8")}/following")
+                .header("Authorization", "Bearer ${active.accessToken}")
+                .get()
+                .build()
+            json.decodeFromString<FollowListResponse>(execute(req)).users
+        }
+    }
+
+    suspend fun createReport(
+        account: BrokerAccount,
+        store: BrokerStore,
+        targetType: String,
+        targetId: String,
+        reason: String,
+        recaptchaToken: String = "",
+    ): BrokerAccount {
+        val (_, updated) = withAutoRefresh(account, store) { active ->
+            val payload = buildJsonObject {
+                put("target_type", targetType)
+                put("target_id", targetId)
+                put("reason", reason.trim())
+                if (recaptchaToken.isNotBlank()) put("recaptcha_token", recaptchaToken)
+            }
+            val req = Request.Builder()
+                .url("${active.serverUrl}/api/broker/community/reports")
+                .header("Authorization", "Bearer ${active.accessToken}")
+                .post(payload.toString().toRequestBody(jsonMedia))
+                .build()
+            execute(req)
+        }
+        return updated
+    }
+
+    suspend fun fetchAdminReviewQueue(account: BrokerAccount, store: BrokerStore): Pair<AdminReviewQueue, BrokerAccount> {
+        return withAutoRefresh(account, store) { active ->
+            val req = Request.Builder()
+                .url("${active.serverUrl}/api/broker/community/admin/review-queue")
+                .header("Authorization", "Bearer ${active.accessToken}")
+                .get()
+                .build()
+            json.decodeFromString<AdminReviewQueue>(execute(req))
+        }
+    }
+
+    suspend fun adminReviewPost(
+        account: BrokerAccount,
+        store: BrokerStore,
+        postId: String,
+        action: String,
+        reason: String = "",
+    ): BrokerAccount {
+        val (_, updated) = withAutoRefresh(account, store) { active ->
+            val payload = buildJsonObject {
+                put("action", action)
+                if (reason.isNotBlank()) put("reason", reason)
+            }
+            val req = Request.Builder()
+                .url("${active.serverUrl}/api/broker/community/admin/posts/${URLEncoder.encode(postId, "UTF-8")}/review")
+                .header("Authorization", "Bearer ${active.accessToken}")
+                .post(payload.toString().toRequestBody(jsonMedia))
+                .build()
+            execute(req)
+        }
+        return updated
+    }
+
+    suspend fun adminResolveReport(
+        account: BrokerAccount,
+        store: BrokerStore,
+        reportId: String,
+        action: String,
+    ): BrokerAccount {
+        val (_, updated) = withAutoRefresh(account, store) { active ->
+            val payload = buildJsonObject { put("action", action) }
+            val req = Request.Builder()
+                .url("${active.serverUrl}/api/broker/community/admin/reports/${URLEncoder.encode(reportId, "UTF-8")}/resolve")
+                .header("Authorization", "Bearer ${active.accessToken}")
+                .post(payload.toString().toRequestBody(jsonMedia))
+                .build()
+            execute(req)
+        }
+        return updated
     }
 
     suspend fun deleteCommunityPost(
@@ -647,9 +845,13 @@ class OidcsApiClient {
         store: BrokerStore,
         postId: String,
         content: String,
+        recaptchaToken: String = "",
     ): Pair<CommunityReply, BrokerAccount> {
         return withAutoRefresh(account, store) { active ->
-            val payload = buildJsonObject { put("content", content.trim()) }
+            val payload = buildJsonObject {
+                put("content", content.trim())
+                if (recaptchaToken.isNotBlank()) put("recaptcha_token", recaptchaToken)
+            }
             val req = Request.Builder()
                 .url("${active.serverUrl}/api/broker/community/posts/${URLEncoder.encode(postId, "UTF-8")}/replies")
                 .header("Authorization", "Bearer ${active.accessToken}")
@@ -875,7 +1077,9 @@ class OidcsApiClient {
                 val parsed = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
                 val errCode = parsed.stringField("error").ifBlank { "HTTP_${resp.code}" }
                 val message = parsed.stringField("message").ifBlank { errCode }
-                throw OidcsApiException(resp.code, errCode, message)
+                val captchaReq = errCode == "CAPTCHA_REQUIRED" || parsed.stringField("captcha_required") == "true"
+                val captchaUrl = parsed.stringField("captcha_url")
+                throw OidcsApiException(resp.code, errCode, message, captchaReq, captchaUrl)
             }
             return body
         }
@@ -918,9 +1122,38 @@ class OidcsApiClient {
         val posts: List<CommunityPost> = emptyList(),
     )
 
+    data class CreatePostResult(
+        val post: CommunityPost,
+        val pendingReview: Boolean,
+    )
+
     @Serializable
     private data class CreatePostResponse(
         val post: CommunityPost = CommunityPost(),
+        @SerialName("pending_review") val pendingReview: Boolean = false,
+    )
+
+    @Serializable
+    private data class LikeResponse(
+        val liked: Boolean = false,
+        @SerialName("like_count") val likeCount: Int = 0,
+    )
+
+    @Serializable
+    private data class FavoriteResponse(
+        val favorited: Boolean = false,
+        @SerialName("favorite_count") val favoriteCount: Int = 0,
+    )
+
+    @Serializable
+    private data class FollowResponse(
+        val following: Boolean = false,
+        @SerialName("follower_count") val followerCount: Int = 0,
+    )
+
+    @Serializable
+    private data class FollowListResponse(
+        val users: List<CommunityFollowUser> = emptyList(),
     )
 
     @Serializable
