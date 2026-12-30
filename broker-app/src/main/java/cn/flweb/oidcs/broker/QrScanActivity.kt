@@ -21,8 +21,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -49,6 +51,7 @@ import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
 import ui.feice.mochi.basic.MochiBarIconButton
 import ui.feice.mochi.basic.MochiButton
+import ui.feice.mochi.basic.MochiButtonStyle
 import ui.feice.mochi.basic.MochiToastHost
 import ui.feice.mochi.basic.Text
 import ui.feice.mochi.basic.rememberMochiToastState
@@ -131,6 +134,34 @@ private fun QrScanScreen(
                 .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
                 .build(),
         )
+    }
+
+    val pickImageLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching { InputImage.fromFilePath(context, uri) }
+            .onSuccess { inputImage ->
+                scanner.process(inputImage)
+                    .addOnSuccessListener { barcodes ->
+                        val matched = barcodes
+                            .mapNotNull { it.rawValue?.trim() }
+                            .firstOrNull { it.startsWith("oidcs-broker://login") }
+                        if (matched != null) {
+                            if (handled.compareAndSet(false, true)) {
+                                onQrMatched(matched)
+                            }
+                        } else {
+                            toast.show("未在图片中识别到有效的登录二维码")
+                        }
+                    }
+                    .addOnFailureListener {
+                        toast.show("图片二维码识别失败")
+                    }
+            }
+            .onFailure {
+                toast.show("无法读取所选图片")
+            }
     }
 
     DisposableEffect(Unit) {
@@ -224,10 +255,33 @@ private fun QrScanScreen(
                 MochiButton(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }) {
                     Text("授予相机权限")
                 }
+                MochiButton(
+                    onClick = { pickImageLauncher.launch("image/*") },
+                    style = MochiButtonStyle.Tonal,
+                ) {
+                    Text("从相册选择二维码")
+                }
             }
         }
 
-        // 顶部返回栏
+        // 底部相册选图快捷按钮
+        if (hasPermission) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 28.dp),
+            ) {
+                MochiButton(
+                    onClick = { pickImageLauncher.launch("image/*") },
+                    style = MochiButtonStyle.Tonal,
+                ) {
+                    Text("从相册选择二维码")
+                }
+            }
+        }
+
+        // 顶部返回栏与相册按钮
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -247,6 +301,13 @@ private fun QrScanScreen(
                 style = MochiTheme.textStyles.navTitle,
                 color = Color.White,
             )
+            Spacer(Modifier.weight(1f))
+            MochiBarIconButton(
+                onClick = { pickImageLauncher.launch("image/*") },
+                modifier = Modifier.semantics { contentDescription = "从相册选择" },
+            ) {
+                MochiLucideIcon("image")
+            }
         }
 
         MochiToastHost(toast)

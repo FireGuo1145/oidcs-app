@@ -102,7 +102,7 @@ jobs:
           SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: |
           chmod +x ./gradlew
-          ./gradlew :broker-app:assembleRelease :demo-client:assembleRelease \
+          ./gradlew :broker-app:assembleRelease \
             -PversionName="${{ steps.version.outputs.version_name }}" \
             -PversionCode="${{ steps.version.outputs.version_code }}"
 
@@ -111,8 +111,6 @@ jobs:
           mkdir -p release-assets
           cp broker-app/build/outputs/apk/release/broker-app-release.apk \
             "release-assets/oidcs-broker-v${{ steps.version.outputs.version_name }}.apk"
-          cp demo-client/build/outputs/apk/release/demo-client-release.apk \
-            "release-assets/oidcs-demo-v${{ steps.version.outputs.version_name }}.apk"
           ls -lh release-assets
 
       - name: Upload build artifacts
