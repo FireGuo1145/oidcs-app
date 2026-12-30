@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <application
         android:allowBackup="false"
@@ -23,6 +25,12 @@
         <!-- 内嵌浏览器登录页（独立 Activity，避免 WebView 与液态玻璃 backdrop 冲突） -->
         <activity
             android:name=".WebViewLoginActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- 网页扫码登录扫一扫页面 -->
+        <activity
+            android:name=".QrScanActivity"
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
 

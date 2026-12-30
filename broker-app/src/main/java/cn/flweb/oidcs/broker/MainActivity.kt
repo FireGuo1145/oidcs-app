@@ -29,6 +29,8 @@ import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.launch
 import ui.feice.mochi.basic.MochiAvatar
 import ui.feice.mochi.basic.MochiBarButton
+import ui.feice.mochi.basic.MochiBarGroup
+import ui.feice.mochi.basic.MochiBarGroupItem
 import ui.feice.mochi.basic.MochiBarIconButton
 import ui.feice.mochi.basic.MochiButton
 import ui.feice.mochi.basic.MochiDialog
@@ -126,6 +128,14 @@ private fun BrokerAppRoot(store: BrokerStore, api: OidcsApiClient) {
                     activeAccount = activeAccount,
                     historyCount = history.size,
                     api = api,
+                    onOpenQrScan = {
+                        if (activeAccount == null) {
+                            toast.show("请先登录账号再扫码")
+                            launchWebViewLogin(true)
+                        } else {
+                            context.startActivity(Intent(context, QrScanActivity::class.java))
+                        }
+                    },
                     onOpenWebLogin = { launchWebViewLogin(true) },
                     onSelectAccount = { acc ->
                         store.setActiveUid(acc.user.uid)
@@ -219,6 +229,7 @@ private fun HomeScreen(
     activeAccount: BrokerAccount?,
     historyCount: Int,
     api: OidcsApiClient,
+    onOpenQrScan: () -> Unit,
     onOpenWebLogin: () -> Unit,
     onSelectAccount: (BrokerAccount) -> Unit,
     onSyncProfile: () -> Unit,
@@ -230,13 +241,23 @@ private fun HomeScreen(
     MochiLazyCompactTitleScaffold(
         title = "风梨通行证",
         actions = {
-            MochiBarIconButton(
-                onClick = onOpenWebLogin,
-                modifier = Modifier.semantics { contentDescription = "添加账号" },
-                navId = "broker.add",
-                contentKey = "plus",
-            ) {
-                MochiLucideIcon("plus")
+            MochiBarGroup(navId = "broker.actions") {
+                MochiBarGroupItem(
+                    onClick = onOpenQrScan,
+                    modifier = Modifier.semantics { contentDescription = "扫一扫" },
+                    navId = "broker.scan",
+                    contentKey = "scan",
+                ) {
+                    MochiLucideIcon("scan-line")
+                }
+                MochiBarGroupItem(
+                    onClick = onOpenWebLogin,
+                    modifier = Modifier.semantics { contentDescription = "添加账号" },
+                    navId = "broker.add",
+                    contentKey = "plus",
+                ) {
+                    MochiLucideIcon("plus")
+                }
             }
         },
     ) {
