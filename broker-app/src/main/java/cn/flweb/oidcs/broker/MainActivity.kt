@@ -74,8 +74,12 @@ import ui.feice.mochi.navigation.MochiTabScaffold
 import ui.feice.mochi.navigation.rememberMochiNavigator
 import ui.feice.mochi.navigation.rememberMochiTabScaffoldState
 import ui.feice.mochi.theme.ColorSchemeMode
+import ui.feice.mochi.theme.MochiGlassDefaults
+import ui.feice.mochi.theme.MochiScrollEdge
 import ui.feice.mochi.theme.MochiTheme
+import ui.feice.mochi.theme.MochiTopBarStyle
 import ui.feice.mochi.theme.ThemeController
+import ui.feice.mochi.theme.mochiGlassMaterials
 import ui.feice.mochi.utils.mochiEnableEdgeToEdge
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -111,7 +115,13 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val controller = remember { ThemeController(ColorSchemeMode.MonetSystem) }
-            MochiTheme(controller = controller) {
+            val glassMaterials = remember {
+                mochiGlassMaterials(
+                    glass = MochiGlassDefaults.Regular,
+                    scrollEdge = MochiScrollEdge.of(MochiTopBarStyle.GradientBlur),
+                )
+            }
+            MochiTheme(controller = controller, materials = glassMaterials) {
                 BrokerAppRoot(store = store, api = api)
             }
         }

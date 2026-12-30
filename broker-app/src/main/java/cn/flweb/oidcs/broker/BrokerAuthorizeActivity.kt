@@ -45,8 +45,12 @@ import ui.feice.mochi.list.MochiListSection
 import ui.feice.mochi.navigation.MochiLazyCompactTitleScaffold
 import ui.feice.mochi.theme.ColorSchemeMode
 import ui.feice.mochi.theme.MochiDefaults
+import ui.feice.mochi.theme.MochiGlassDefaults
+import ui.feice.mochi.theme.MochiScrollEdge
 import ui.feice.mochi.theme.MochiTheme
+import ui.feice.mochi.theme.MochiTopBarStyle
 import ui.feice.mochi.theme.ThemeController
+import ui.feice.mochi.theme.mochiGlassMaterials
 import ui.feice.mochi.utils.mochiEnableEdgeToEdge
 import java.util.UUID
 
@@ -86,7 +90,13 @@ class BrokerAuthorizeActivity : ComponentActivity() {
 
         setContent {
             val controller = remember { ThemeController(ColorSchemeMode.MonetSystem) }
-            MochiTheme(controller = controller) {
+            val glassMaterials = remember {
+                mochiGlassMaterials(
+                    glass = MochiGlassDefaults.Regular,
+                    scrollEdge = MochiScrollEdge.of(MochiTopBarStyle.GradientBlur),
+                )
+            }
+            MochiTheme(controller = controller, materials = glassMaterials) {
                 ProvideMochiOverscroll {
                     BrokerAuthorizeScreen(
                         request = request,

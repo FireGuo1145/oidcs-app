@@ -14,6 +14,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -58,6 +59,9 @@ import ui.feice.mochi.basic.MochiDialogActionRole
 import ui.feice.mochi.basic.MochiEmptyState
 import ui.feice.mochi.basic.MochiTextField
 import ui.feice.mochi.basic.Text
+import ui.feice.mochi.effect.glass.MochiGlassSurface
+import ui.feice.mochi.effect.glass.mochiBackdropSource
+import ui.feice.mochi.effect.glass.rememberMochiBackdrop
 import ui.feice.mochi.icons.MochiLucideIcon
 import ui.feice.mochi.list.MochiListRow
 import ui.feice.mochi.list.MochiListSection
@@ -730,65 +734,24 @@ fun PostDetailScreen(
         if (reverseOrder) filtered.reversed() else filtered
     }
 
-    Column(
+    val pageBg = MochiTheme.colorScheme.background
+    val detailBackdrop = rememberMochiBackdrop(pageBg)
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(MochiTheme.colorScheme.background)
-            .statusBarsPadding(),
+            .background(pageBg),
     ) {
-        // 顶栏（参考贴吧详情顶栏：返回 + 栏目胶囊 + 搜索/发帖/三点菜单）
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            MochiBarIconButton(onClick = onBack) {
-                MochiLucideIcon("chevron-left")
-            }
-            if (post != null) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(MochiTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                ) {
-                    Text(
-                        text = "${post.boardName} ›",
-                        style = MochiTheme.textStyles.bodySmall.copy(fontWeight = FontWeight.Medium),
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.weight(1f))
-            MochiBarIconButton(
-                onClick = onOpenSearch,
-                modifier = Modifier.semantics { contentDescription = "搜索" },
-            ) {
-                MochiLucideIcon("search")
-            }
-            MochiBarIconButton(
-                onClick = onOpenComposer,
-                modifier = Modifier.semantics { contentDescription = "发帖" },
-            ) {
-                MochiLucideIcon("square-pen")
-            }
-            MochiBarIconButton(
-                onClick = { showMoreMenu = true },
-                modifier = Modifier.semantics { contentDescription = "更多操作" },
-            ) {
-                MochiLucideIcon("ellipsis")
-            }
-        }
-
         if (loading && post == null) {
-            Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text("正在加载帖子…", style = MochiTheme.textStyles.subhead, color = MochiTheme.colorScheme.onSurfaceVariant)
             }
         } else if (post != null) {
             LazyColumn(
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
+                    .fillMaxSize()
+                    .mochiBackdropSource(detailBackdrop),
+                contentPadding = PaddingValues(top = 96.dp, bottom = 104.dp),
             ) {
                 // 主帖区域
                 item(key = "main_post") {
@@ -1093,80 +1056,158 @@ fun PostDetailScreen(
                 }
             }
 
-            // 底部常驻互动栏（输入框 + 评论 + 点赞 + 收藏）
-            Row(
+            // 底部浮空液态玻璃互动栏（输入框 + 评论 + 点赞 + 收藏）
+            MochiGlassSurface(
                 modifier = Modifier
+                    .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .background(MochiTheme.colorScheme.surface)
-                    .border(0.5.dp, MochiTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.15f))
                     .navigationBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                backdrop = detailBackdrop,
+                cornerRadius = 26.dp,
             ) {
-                Box(
+                Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(MochiTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
-                        .clickable {
-                            if (activeAccount == null) onRequireLogin() else showReplyDialog = true
-                        }
-                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Text(
-                        text = if (activeAccount == null) "登录后发表回复…" else "说点什么…",
-                        style = MochiTheme.textStyles.subhead,
-                        color = MochiTheme.colorScheme.onSurfaceVariant,
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(MochiTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                            .clickable {
+                                if (activeAccount == null) onRequireLogin() else showReplyDialog = true
+                            }
+                            .padding(horizontal = 14.dp, vertical = 9.dp),
+                    ) {
+                        Text(
+                            text = if (activeAccount == null) "登录后发表回复…" else "说点什么…",
+                            style = MochiTheme.textStyles.subhead,
+                            color = MochiTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    BottomIconStat(
+                        icon = "message-circle",
+                        count = post.replyCount,
+                        active = false,
+                        onClick = { if (activeAccount == null) onRequireLogin() else showReplyDialog = true },
+                    )
+                    BottomIconStat(
+                        icon = "thumbs-up",
+                        count = post.likeCount,
+                        active = post.liked,
+                        onClick = {
+                            val acc = activeAccount
+                            if (acc == null) {
+                                onRequireLogin()
+                                return@BottomIconStat
+                            }
+                            scope.launch {
+                                runCatching { api.togglePostLike(acc, store, post.id) }
+                                    .onSuccess { (res, updatedAcc) ->
+                                        store.upsertAccount(updatedAcc)
+                                        onAccountUpdated()
+                                        detail = detail?.copy(post = post.copy(liked = res.first, likeCount = res.second))
+                                    }
+                            }
+                        },
+                    )
+                    BottomIconStat(
+                        icon = "star",
+                        count = post.favoriteCount,
+                        active = post.favorited,
+                        onClick = {
+                            val acc = activeAccount
+                            if (acc == null) {
+                                onRequireLogin()
+                                return@BottomIconStat
+                            }
+                            scope.launch {
+                                runCatching { api.togglePostFavorite(acc, store, post.id) }
+                                    .onSuccess { (res, updatedAcc) ->
+                                        store.upsertAccount(updatedAcc)
+                                        onAccountUpdated()
+                                        detail = detail?.copy(post = post.copy(favorited = res.first, favoriteCount = res.second))
+                                        onToast(if (res.first) "已收藏" else "已取消收藏")
+                                    }
+                            }
+                        },
                     )
                 }
-                BottomIconStat(
-                    icon = "message-circle",
-                    count = post.replyCount,
-                    active = false,
-                    onClick = { if (activeAccount == null) onRequireLogin() else showReplyDialog = true },
-                )
-                BottomIconStat(
-                    icon = "thumbs-up",
-                    count = post.likeCount,
-                    active = post.liked,
-                    onClick = {
-                        val acc = activeAccount
-                        if (acc == null) {
-                            onRequireLogin()
-                            return@BottomIconStat
-                        }
-                        scope.launch {
-                            runCatching { api.togglePostLike(acc, store, post.id) }
-                                .onSuccess { (res, updatedAcc) ->
-                                    store.upsertAccount(updatedAcc)
-                                    onAccountUpdated()
-                                    detail = detail?.copy(post = post.copy(liked = res.first, likeCount = res.second))
-                                }
-                        }
-                    },
-                )
-                BottomIconStat(
-                    icon = "star",
-                    count = post.favoriteCount,
-                    active = post.favorited,
-                    onClick = {
-                        val acc = activeAccount
-                        if (acc == null) {
-                            onRequireLogin()
-                            return@BottomIconStat
-                        }
-                        scope.launch {
-                            runCatching { api.togglePostFavorite(acc, store, post.id) }
-                                .onSuccess { (res, updatedAcc) ->
-                                    store.upsertAccount(updatedAcc)
-                                    onAccountUpdated()
-                                    detail = detail?.copy(post = post.copy(favorited = res.first, favoriteCount = res.second))
-                                    onToast(if (res.first) "已收藏" else "已取消收藏")
-                                }
-                        }
-                    },
-                )
+            }
+        }
+
+        // 顶部浮空液态玻璃栏（返回 + 栏目胶囊 + 搜索/发帖/三点菜单）
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            MochiGlassSurface(
+                backdrop = detailBackdrop,
+                cornerRadius = null,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clickable(onClick = onBack)
+                            .padding(8.dp),
+                    ) {
+                        MochiLucideIcon("chevron-left", size = 20.dp)
+                    }
+                    if (post != null) {
+                        Text(
+                            text = "${post.boardName} ›",
+                            style = MochiTheme.textStyles.bodySmall.copy(fontWeight = FontWeight.Medium),
+                            modifier = Modifier.padding(end = 10.dp),
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.weight(1f))
+            MochiGlassSurface(
+                backdrop = detailBackdrop,
+                cornerRadius = null,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .semantics { contentDescription = "搜索" }
+                            .clickable(onClick = onOpenSearch)
+                            .padding(8.dp),
+                    ) {
+                        MochiLucideIcon("search", size = 19.dp)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .semantics { contentDescription = "发帖" }
+                            .clickable(onClick = onOpenComposer)
+                            .padding(8.dp),
+                    ) {
+                        MochiLucideIcon("square-pen", size = 19.dp)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .semantics { contentDescription = "更多操作" }
+                            .clickable { showMoreMenu = true }
+                            .padding(8.dp),
+                    ) {
+                        MochiLucideIcon("ellipsis", size = 19.dp)
+                    }
+                }
             }
         }
     }
