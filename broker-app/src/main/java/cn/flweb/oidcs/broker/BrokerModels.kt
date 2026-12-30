@@ -128,3 +128,34 @@ data class AppUpdateInfo(
     @SerialName("download_url") val downloadUrl: String = "",
     @SerialName("requires_mobile_session") val requiresMobileSession: Boolean = true,
 )
+
+@Serializable
+data class AnnouncementItem(
+    val id: String = "",
+    val title: String = "",
+    val content: String = "",
+    val pinned: Boolean = false,
+    @SerialName("sort_order") val sortOrder: Int = 0,
+    val published: Boolean = true,
+    @SerialName("created_at") val createdAt: String = "",
+    @SerialName("updated_at") val updatedAt: String = "",
+)
+
+@Serializable
+data class CatalogAppItem(
+    @SerialName("app_id") val appId: String = "",
+    val name: String = "",
+    @SerialName("package_name") val packageName: String = "",
+    val description: String = "",
+    @SerialName("sort_order") val sortOrder: Int = 0,
+    @SerialName("version_code") val versionCode: Int = 0,
+    @SerialName("version_name") val versionName: String = "",
+    val changelog: String = "",
+    @SerialName("force_update") val forceUpdate: Boolean = false,
+    @SerialName("min_supported_code") val minSupportedCode: Int = 0,
+    @SerialName("size_bytes") val sizeBytes: Long = 0L,
+    val sha256: String = "",
+    @SerialName("published_at") val publishedAt: String = "",
+    @SerialName("download_url") val downloadUrl: String = "",
+    @SerialName("requires_mobile_session") val requiresMobileSession: Boolean = true,
+)

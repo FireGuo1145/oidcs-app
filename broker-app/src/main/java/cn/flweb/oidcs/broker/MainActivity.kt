@@ -3,6 +3,7 @@ package cn.flweb.oidcs.broker
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -44,6 +45,7 @@ import ui.feice.mochi.basic.MochiDialogAction
 import ui.feice.mochi.basic.MochiDialogActionRole
 import ui.feice.mochi.basic.MochiEmptyState
 import ui.feice.mochi.basic.MochiSwitch
+import ui.feice.mochi.basic.MochiTabItem
 import ui.feice.mochi.basic.MochiTextField
 import ui.feice.mochi.basic.MochiToastHost
 import ui.feice.mochi.basic.Text
@@ -56,7 +58,9 @@ import ui.feice.mochi.list.MochiListSection
 import ui.feice.mochi.navigation.MochiBackButton
 import ui.feice.mochi.navigation.MochiLazyCompactTitleScaffold
 import ui.feice.mochi.navigation.MochiNavHost
+import ui.feice.mochi.navigation.MochiTabScaffold
 import ui.feice.mochi.navigation.rememberMochiNavigator
+import ui.feice.mochi.navigation.rememberMochiTabScaffoldState
 import ui.feice.mochi.theme.ColorSchemeMode
 import ui.feice.mochi.theme.MochiTheme
 import ui.feice.mochi.theme.ThemeController
@@ -66,6 +70,7 @@ import java.util.Date
 import java.util.Locale
 
 private const val RouteHome = "home"
+private const val RouteAccounts = "accounts"
 private const val RouteProfile = "profile"
 private const val RouteSecurity = "security"
 private const val RouteDevices = "devices"
@@ -91,6 +96,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun BrokerAppRoot(store: BrokerStore, api: OidcsApiClient) {
     val nav = rememberMochiNavigator(RouteHome)
+    val tabState = rememberMochiTabScaffoldState(initialIndex = 0)
     val toast = rememberMochiToastState()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -107,6 +113,13 @@ private fun BrokerAppRoot(store: BrokerStore, api: OidcsApiClient) {
     var downloadProgress by remember { mutableStateOf(0) }
 
     val activeAccount = accounts.firstOrNull { it.user.uid == activeUid } ?: accounts.firstOrNull()
+    val tabs = remember {
+        persistentListOf(
+            MochiTabItem(label = "首页", icon = { tint -> MochiLucideIcon("house", tint = tint) }),
+            MochiTabItem(label = "应用", icon = { tint -> MochiLucideIcon("layout-grid", tint = tint) }),
+            MochiTabItem(label = "我的", icon = { tint -> MochiLucideIcon("user", tint = tint) }),
+        )
+    }
 
     fun checkUpdate(manual: Boolean) {
         if (checkingUpdate) return
@@ -163,28 +176,80 @@ private fun BrokerAppRoot(store: BrokerStore, api: OidcsApiClient) {
         MochiNavHost(nav, Modifier.fillMaxSize()) { route ->
             val back: @Composable () -> Unit = { MochiBackButton(history = ::routeTitle) }
             when (route) {
-                RouteHome -> HomeScreen(
-                    serverUrl = serverUrl,
+                RouteHome -> MochiTabScaffold(
+                    items = tabs,
+                    state = tabState,
+                ) { tabIndex ->
+                    when (tabIndex) {
+                        0 -> AnnouncementsHomeTab(
+                            serverUrl = serverUrl,
+                            activeAccount = activeAccount,
+                            api = api,
+                            onOpenQrScan = {
+                                if (activeAccount == null) {
+                                    toast.show("请先登录账号再扫码")
+                                    launchWebViewLogin(true)
+                                } else {
+                                    context.startActivity(Intent(context, QrScanActivity::class.java))
+                                }
+                            },
+                            onToast = { toast.show(it) },
+                        )
+
+                        1 -> AppsCatalogTab(
+                            serverUrl = serverUrl,
+                            activeAccount = activeAccount,
+                            store = store,
+                            api = api,
+                            onRequireLogin = {
+                                toast.show("请先登录账号以继续下载或更新应用")
+                                launchWebViewLogin(true)
+                            },
+                            onAccountUpdated = { reloadLocal() },
+                            onToast = { toast.show(it) },
+                        )
+
+                        else -> MeTab(
+                            accountsCount = accounts.size,
+                            activeAccount = activeAccount,
+                            historyCount = history.size,
+                            api = api,
+                            updateInfo = updateInfo,
+                            checkingUpdate = checkingUpdate,
+                            onOpenQrScan = {
+                                if (activeAccount == null) {
+                                    toast.show("请先登录账号再扫码")
+                                    launchWebViewLogin(true)
+                                } else {
+                                    context.startActivity(Intent(context, QrScanActivity::class.java))
+                                }
+                            },
+                            onOpenLogin = { launchWebViewLogin(true) },
+                            onOpenAccounts = { nav.push(RouteAccounts) },
+                            onOpenProfile = { nav.push(RouteProfile) },
+                            onOpenSecurity = { nav.push(RouteSecurity) },
+                            onOpenDevices = { nav.push(RouteDevices) },
+                            onOpenHistory = {
+                                history = store.getHistory()
+                                nav.push(RouteHistory)
+                            },
+                            onCheckUpdate = { checkUpdate(manual = true) },
+                        )
+                    }
+                }
+
+                RouteAccounts -> AccountManagementScreen(
                     accounts = accounts,
                     activeAccount = activeAccount,
-                    historyCount = history.size,
-                    api = api,
-                    onOpenQrScan = {
-                        if (activeAccount == null) {
-                            toast.show("请先登录账号再扫码")
-                            launchWebViewLogin(true)
-                        } else {
-                            context.startActivity(Intent(context, QrScanActivity::class.java))
-                        }
-                    },
-                    onOpenWebLogin = { launchWebViewLogin(true) },
+                    navigationIcon = back,
                     onSelectAccount = { acc ->
                         store.setActiveUid(acc.user.uid)
                         activeUid = acc.user.uid
                         toast.show("已切换为 ${acc.user.username.ifBlank { acc.user.uid }}")
                     },
+                    onAddAccount = { launchWebViewLogin(true) },
                     onSyncProfile = {
-                        val acc = activeAccount ?: return@HomeScreen
+                        val acc = activeAccount ?: return@AccountManagementScreen
                         scope.launch {
                             runCatching { api.fetchMe(acc, store) }
                                 .onSuccess { (freshUser, updatedAcc) ->
@@ -197,16 +262,6 @@ private fun BrokerAppRoot(store: BrokerStore, api: OidcsApiClient) {
                                 }
                         }
                     },
-                    onOpenProfile = { nav.push(RouteProfile) },
-                    onOpenSecurity = { nav.push(RouteSecurity) },
-                    onOpenDevices = { nav.push(RouteDevices) },
-                    onOpenHistory = {
-                        history = store.getHistory()
-                        nav.push(RouteHistory)
-                    },
-                    updateInfo = updateInfo,
-                    checkingUpdate = checkingUpdate,
-                    onCheckUpdate = { checkUpdate(manual = true) },
                     onRequestSignOut = { showSignOutDialog = true },
                 )
 
@@ -399,49 +454,388 @@ private fun BrokerAppRoot(store: BrokerStore, api: OidcsApiClient) {
 }
 
 @Composable
-private fun HomeScreen(
+private fun AnnouncementsHomeTab(
     serverUrl: String,
-    accounts: List<BrokerAccount>,
     activeAccount: BrokerAccount?,
-    historyCount: Int,
     api: OidcsApiClient,
     onOpenQrScan: () -> Unit,
-    onOpenWebLogin: () -> Unit,
-    onSelectAccount: (BrokerAccount) -> Unit,
-    onSyncProfile: () -> Unit,
-    onOpenProfile: () -> Unit,
-    onOpenSecurity: () -> Unit,
-    onOpenDevices: () -> Unit,
-    onOpenHistory: () -> Unit,
-    updateInfo: AppUpdateInfo?,
-    checkingUpdate: Boolean,
-    onCheckUpdate: () -> Unit,
-    onRequestSignOut: () -> Unit,
+    onToast: (String) -> Unit,
 ) {
+    val scope = rememberCoroutineScope()
+    var announcements by remember { mutableStateOf<List<AnnouncementItem>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var selectedAnnouncement by remember { mutableStateOf<AnnouncementItem?>(null) }
+
+    fun loadAnnouncements(showError: Boolean) {
+        loading = true
+        scope.launch {
+            runCatching { api.fetchAnnouncements(serverUrl) }
+                .onSuccess { announcements = it }
+                .onFailure { e -> if (showError) onToast("加载公告失败：${e.message}") }
+            loading = false
+        }
+    }
+
+    LaunchedEffect(serverUrl) {
+        loadAnnouncements(showError = false)
+    }
+
     MochiLazyCompactTitleScaffold(
         title = "风梨通行证",
         actions = {
-            MochiBarGroup(navId = "broker.actions") {
+            MochiBarGroup(navId = "home.actions") {
+                MochiBarGroupItem(
+                    onClick = { loadAnnouncements(showError = true) },
+                    modifier = Modifier.semantics { contentDescription = "刷新公告" },
+                    navId = "home.refresh",
+                    contentKey = "refresh",
+                ) {
+                    MochiLucideIcon("refresh-cw")
+                }
                 MochiBarGroupItem(
                     onClick = onOpenQrScan,
                     modifier = Modifier.semantics { contentDescription = "扫一扫" },
-                    navId = "broker.scan",
+                    navId = "home.scan",
                     contentKey = "scan",
                 ) {
                     MochiLucideIcon("scan-line")
                 }
-                MochiBarGroupItem(
-                    onClick = onOpenWebLogin,
-                    modifier = Modifier.semantics { contentDescription = "添加账号" },
-                    navId = "broker.add",
-                    contentKey = "plus",
-                ) {
-                    MochiLucideIcon("plus")
-                }
             }
         },
     ) {
-        item(key = "hero") {
+        if (loading && announcements.isEmpty()) {
+            item(key = "ann_loading") {
+                MochiEmptyState(
+                    title = "正在加载公告…",
+                    message = "正在获取最新系统通知",
+                    icon = { MochiLucideIcon("megaphone", size = 36.dp) },
+                )
+            }
+        } else if (announcements.isEmpty()) {
+            item(key = "ann_empty") {
+                MochiEmptyState(
+                    title = "暂无公告",
+                    message = if (activeAccount != null) {
+                        "当前没有新的系统公告，您可以下拉或点击右上角刷新。"
+                    } else {
+                        "当前没有新的系统公告，前往「我的」可登录通行证账号。"
+                    },
+                    icon = { MochiLucideIcon("megaphone", size = 36.dp) },
+                )
+            }
+        } else {
+            item(key = "ann_list") {
+                MochiListSection(header = "系统公告") {
+                    announcements.forEach { item ->
+                        val preview = item.content.replace("\n", " ").trim().let {
+                            if (it.length > 60) it.take(60) + "…" else it
+                        }
+                        MochiListRow(
+                            title = item.title,
+                            subtitle = preview,
+                            value = if (item.pinned) "置顶" else null,
+                            chevron = true,
+                            leading = {
+                                MochiLucideIcon(if (item.pinned) "pin" else "megaphone")
+                            },
+                            onClick = { selectedAnnouncement = item },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    MochiDialog(
+        visible = selectedAnnouncement != null,
+        onDismissRequest = { selectedAnnouncement = null },
+        title = selectedAnnouncement?.title.orEmpty(),
+        message = buildString {
+            val ann = selectedAnnouncement
+            if (ann != null) {
+                if (ann.pinned) append("【置顶公告】\n")
+                append(ann.content)
+                if (ann.updatedAt.isNotBlank()) {
+                    append("\n\n更新于：${ann.updatedAt.replace("T", " ").take(19)}")
+                }
+            }
+        },
+        actions = persistentListOf(
+            MochiDialogAction("我知道了", MochiDialogActionRole.Default) {
+                selectedAnnouncement = null
+            },
+        ),
+    )
+}
+
+@Composable
+private fun AppsCatalogTab(
+    serverUrl: String,
+    activeAccount: BrokerAccount?,
+    store: BrokerStore,
+    api: OidcsApiClient,
+    onRequireLogin: () -> Unit,
+    onAccountUpdated: () -> Unit,
+    onToast: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var apps by remember { mutableStateOf<List<CatalogAppItem>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var refreshTick by remember { mutableStateOf(0) }
+    var selectedApp by remember { mutableStateOf<CatalogAppItem?>(null) }
+    var downloadingAppId by remember { mutableStateOf<String?>(null) }
+    var downloadProgress by remember { mutableStateOf(0) }
+
+    fun loadApps(showError: Boolean) {
+        loading = true
+        scope.launch {
+            runCatching { api.fetchAppsCatalog(serverUrl) }
+                .onSuccess {
+                    apps = it
+                    refreshTick++
+                }
+                .onFailure { e -> if (showError) onToast("加载应用列表失败：${e.message}") }
+            loading = false
+        }
+    }
+
+    LaunchedEffect(serverUrl) {
+        loadApps(showError = false)
+    }
+
+    fun startAppDownload(app: CatalogAppItem) {
+        val acc = activeAccount
+        if (acc == null) {
+            selectedApp = null
+            onRequireLogin()
+            return
+        }
+        downloadingAppId = app.appId
+        downloadProgress = 0
+        scope.launch {
+            val dest = File(File(context.cacheDir, "updates"), "${app.appId}-${app.versionCode}.apk")
+            runCatching {
+                api.downloadAppUpdate(
+                    account = acc,
+                    store = store,
+                    downloadUrl = app.downloadUrl,
+                    destFile = dest,
+                    expectedSha256 = app.sha256,
+                    onProgress = { dl, total ->
+                        if (total > 0) {
+                            downloadProgress = ((dl * 100) / total).toInt().coerceIn(0, 100)
+                        }
+                    },
+                )
+            }.onSuccess { (apkFile, updatedAcc) ->
+                store.upsertAccount(updatedAcc)
+                onAccountUpdated()
+                downloadingAppId = null
+                selectedApp = null
+                installApkFile(context, apkFile, onToast)
+                refreshTick++
+            }.onFailure { e ->
+                downloadingAppId = null
+                if (e is OidcsApiException && e.statusCode == 401) {
+                    selectedApp = null
+                    onRequireLogin()
+                } else {
+                    onToast(e.message ?: "下载失败")
+                }
+            }
+        }
+    }
+
+    MochiLazyCompactTitleScaffold(
+        title = "应用",
+        actions = {
+            MochiBarIconButton(
+                onClick = { loadApps(showError = true) },
+                modifier = Modifier.semantics { contentDescription = "刷新应用列表" },
+            ) {
+                MochiLucideIcon("refresh-cw")
+            }
+        },
+    ) {
+        if (activeAccount == null) {
+            item(key = "apps_login_hint") {
+                MochiListSection(header = "登录提示") {
+                    MochiListRow(
+                        title = "尚未登录风梨通行证",
+                        subtitle = "下载与更新应用需要验证手机端登录会话",
+                        value = "去登录",
+                        chevron = true,
+                        leading = { MochiLucideIcon("log-in") },
+                        onClick = onRequireLogin,
+                    )
+                }
+            }
+        }
+
+        if (loading && apps.isEmpty()) {
+            item(key = "apps_loading") {
+                MochiEmptyState(
+                    title = "正在加载应用…",
+                    message = "正在检查可下载与可更新的应用",
+                    icon = { MochiLucideIcon("layout-grid", size = 36.dp) },
+                )
+            }
+        } else if (apps.isEmpty()) {
+            item(key = "apps_empty") {
+                MochiEmptyState(
+                    title = "暂无可用应用",
+                    message = "服务端尚未发布应用安装包，请稍后再试。",
+                    icon = { MochiLucideIcon("layout-grid", size = 36.dp) },
+                )
+            }
+        } else {
+            item(key = "apps_list_$refreshTick") {
+                MochiListSection(header = "我们的应用") {
+                    apps.forEach { app ->
+                        val local = remember(app.packageName, refreshTick) {
+                            queryInstalledAppStatus(context, app.packageName)
+                        }
+                        val hasUpdate = local.installed && app.versionCode > local.versionCode
+                        val statusBadge = when {
+                            downloadingAppId == app.appId -> "${downloadProgress}%"
+                            !local.installed -> "下载"
+                            hasUpdate -> "更新"
+                            app.packageName == context.packageName -> "最新"
+                            else -> "已安装"
+                        }
+                        val subtitle = buildString {
+                            if (app.description.isNotBlank()) {
+                                append(app.description)
+                                append("\n")
+                            }
+                            when {
+                                !local.installed -> append("未安装 · 最新 v${app.versionName}")
+                                hasUpdate -> append("当前 v${local.versionName} · 可更新至 v${app.versionName}")
+                                else -> append("已安装 v${local.versionName}（已是最新）")
+                            }
+                        }
+                        MochiListRow(
+                            title = app.name.ifBlank { app.appId },
+                            subtitle = subtitle,
+                            value = statusBadge,
+                            chevron = true,
+                            leading = {
+                                MochiLucideIcon(
+                                    if (app.packageName == context.packageName) "shield-check" else "smartphone",
+                                )
+                            },
+                            onClick = {
+                                if (activeAccount == null) {
+                                    onRequireLogin()
+                                } else {
+                                    selectedApp = app
+                                }
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    val currentApp = selectedApp
+    val currentLocal = remember(currentApp?.packageName, refreshTick) {
+        currentApp?.let { queryInstalledAppStatus(context, it.packageName) }
+    }
+    val isDownloadingCurrent = currentApp != null && downloadingAppId == currentApp.appId
+    val canLaunchCurrent = currentApp != null && currentLocal?.installed == true && currentApp.packageName != context.packageName
+    val currentHasUpdate = currentApp != null && currentLocal?.installed == true && currentApp.versionCode > currentLocal.versionCode
+
+    MochiDialog(
+        visible = currentApp != null,
+        onDismissRequest = { if (!isDownloadingCurrent) selectedApp = null },
+        title = currentApp?.name.orEmpty(),
+        message = buildString {
+            if (currentApp != null) {
+                if (currentApp.description.isNotBlank()) {
+                    append(currentApp.description)
+                    append("\n\n")
+                }
+                append("最新版本：v${currentApp.versionName} (${currentApp.versionCode})")
+                if (currentLocal?.installed == true) {
+                    append("\n本机已安装：v${currentLocal.versionName} (${currentLocal.versionCode})")
+                } else {
+                    append("\n本机状态：未安装")
+                }
+                if (currentApp.sizeBytes > 0) {
+                    val sizeMb = String.format(Locale.US, "%.1f MB", currentApp.sizeBytes / 1024.0 / 1024.0)
+                    append("\n安装包大小：$sizeMb")
+                }
+                if (currentApp.changelog.isNotBlank()) {
+                    append("\n更新说明：${currentApp.changelog}")
+                }
+                if (isDownloadingCurrent) {
+                    append("\n\n正在下载安装包... ${downloadProgress}%")
+                }
+            }
+        },
+        actions = when {
+            isDownloadingCurrent -> persistentListOf(
+                MochiDialogAction("下载中 ${downloadProgress}%", MochiDialogActionRole.Default) {},
+            )
+            currentApp == null -> persistentListOf(
+                MochiDialogAction("关闭", MochiDialogActionRole.Cancel) { selectedApp = null },
+            )
+            canLaunchCurrent && !currentHasUpdate -> persistentListOf(
+                MochiDialogAction("取消", MochiDialogActionRole.Cancel) { selectedApp = null },
+                MochiDialogAction("重新下载", MochiDialogActionRole.Default) { startAppDownload(currentApp) },
+                MochiDialogAction("打开应用", MochiDialogActionRole.Default) {
+                    val launch = context.packageManager.getLaunchIntentForPackage(currentApp.packageName)
+                    if (launch != null) {
+                        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        context.startActivity(launch)
+                        selectedApp = null
+                    } else {
+                        onToast("无法启动该应用")
+                    }
+                },
+            )
+            else -> persistentListOf(
+                MochiDialogAction("取消", MochiDialogActionRole.Cancel) { selectedApp = null },
+                MochiDialogAction(
+                    if (currentHasUpdate) "立即更新" else if (currentLocal?.installed == true) "重新下载" else "下载安装",
+                    MochiDialogActionRole.Default,
+                ) { startAppDownload(currentApp) },
+            )
+        },
+    )
+}
+
+@Composable
+private fun MeTab(
+    accountsCount: Int,
+    activeAccount: BrokerAccount?,
+    historyCount: Int,
+    api: OidcsApiClient,
+    updateInfo: AppUpdateInfo?,
+    checkingUpdate: Boolean,
+    onOpenQrScan: () -> Unit,
+    onOpenLogin: () -> Unit,
+    onOpenAccounts: () -> Unit,
+    onOpenProfile: () -> Unit,
+    onOpenSecurity: () -> Unit,
+    onOpenDevices: () -> Unit,
+    onOpenHistory: () -> Unit,
+    onCheckUpdate: () -> Unit,
+) {
+    MochiLazyCompactTitleScaffold(
+        title = "我的",
+        actions = {
+            MochiBarIconButton(
+                onClick = onOpenQrScan,
+                modifier = Modifier.semantics { contentDescription = "扫一扫" },
+            ) {
+                MochiLucideIcon("scan-line")
+            }
+        },
+    ) {
+        item(key = "me_hero") {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -465,44 +859,31 @@ private fun HomeScreen(
                         style = MochiTheme.textStyles.subhead,
                         color = MochiTheme.colorScheme.onSurfaceVariant,
                     )
-                    MochiButton(onClick = onSyncProfile) {
-                        Text("校验代理会话")
-                    }
                 } else {
                     MochiAvatar(initials = "ID", size = 64.dp)
                     Text("尚未登录账号", style = MochiTheme.textStyles.titleLarge)
                     Text(
-                        text = "登录账号后即可作为本机代理为其他应用授权，或扫码快速登录网页",
+                        text = "登录账号后即可代理授权、扫码登录与下载应用",
                         style = MochiTheme.textStyles.subhead,
                         color = MochiTheme.colorScheme.onSurfaceVariant,
                     )
-                    MochiButton(onClick = onOpenWebLogin) {
+                    MochiButton(onClick = onOpenLogin) {
                         Text("登录账号")
                     }
                 }
             }
         }
 
-        if (accounts.isNotEmpty()) {
-            item(key = "accounts") {
-                MochiListSection(header = "代理账号") {
-                    accounts.forEach { acc ->
-                        MochiListRow(
-                            title = acc.user.username.ifBlank { acc.user.uid },
-                            subtitle = "UID ${acc.user.uid}",
-                            value = if (acc.user.uid == activeAccount?.user?.uid) "当前" else null,
-                            checked = acc.user.uid == activeAccount?.user?.uid,
-                            leading = { MochiLucideIcon("user") },
-                            onClick = { onSelectAccount(acc) },
-                        )
-                    }
-                    MochiListButton("添加其他账号", onClick = onOpenWebLogin)
-                }
-            }
-        }
-
-        item(key = "service") {
-            MochiListSection(header = "代理服务") {
+        item(key = "me_account_mgmt") {
+            MochiListSection(header = "账号与资料") {
+                MochiListRow(
+                    title = "账号管理",
+                    subtitle = if (accountsCount > 0) "已登录 $accountsCount 个账号，支持切换与退出" else "登录或添加通行证账号",
+                    value = if (accountsCount > 0) "$accountsCount" else "未登录",
+                    chevron = true,
+                    leading = { MochiLucideIcon("users") },
+                    onClick = onOpenAccounts,
+                )
                 if (activeAccount != null) {
                     MochiListRow(
                         title = "编辑账号资料",
@@ -526,6 +907,11 @@ private fun HomeScreen(
                         onClick = onOpenDevices,
                     )
                 }
+            }
+        }
+
+        item(key = "me_other") {
+            MochiListSection(header = "更多") {
                 MochiListRow(
                     title = "授权记录",
                     value = "$historyCount",
@@ -551,16 +937,72 @@ private fun HomeScreen(
                 )
             }
         }
+    }
+}
 
-        if (activeAccount != null) {
-            item(key = "signout") {
-                MochiListSection {
-                    MochiListButton(
-                        text = "退出当前账号",
-                        destructive = true,
-                        centered = true,
-                        onClick = onRequestSignOut,
-                    )
+@Composable
+private fun AccountManagementScreen(
+    accounts: List<BrokerAccount>,
+    activeAccount: BrokerAccount?,
+    navigationIcon: @Composable () -> Unit,
+    onSelectAccount: (BrokerAccount) -> Unit,
+    onAddAccount: () -> Unit,
+    onSyncProfile: () -> Unit,
+    onRequestSignOut: () -> Unit,
+) {
+    MochiLazyCompactTitleScaffold(
+        title = "账号管理",
+        navigationIcon = navigationIcon,
+        actions = {
+            MochiBarIconButton(
+                onClick = onAddAccount,
+                modifier = Modifier.semantics { contentDescription = "添加账号" },
+            ) {
+                MochiLucideIcon("plus")
+            }
+        },
+    ) {
+        if (accounts.isEmpty()) {
+            item(key = "acc_empty") {
+                MochiEmptyState(
+                    title = "尚未登录任何账号",
+                    message = "登录风梨通行证账号后，可在本页管理多个账号并一键切换。",
+                    icon = { MochiLucideIcon("users", size = 36.dp) },
+                    action = {
+                        MochiButton(onClick = onAddAccount) {
+                            Text("立即登录")
+                        }
+                    },
+                )
+            }
+        } else {
+            item(key = "acc_list") {
+                MochiListSection(header = "已登录账号") {
+                    accounts.forEach { acc ->
+                        MochiListRow(
+                            title = acc.user.username.ifBlank { acc.user.uid },
+                            subtitle = "UID ${acc.user.uid}",
+                            value = if (acc.user.uid == activeAccount?.user?.uid) "当前" else null,
+                            checked = acc.user.uid == activeAccount?.user?.uid,
+                            leading = { MochiLucideIcon("user") },
+                            onClick = { onSelectAccount(acc) },
+                        )
+                    }
+                    MochiListButton("添加其他账号", onClick = onAddAccount)
+                }
+            }
+
+            if (activeAccount != null) {
+                item(key = "acc_actions") {
+                    MochiListSection(header = "当前会话") {
+                        MochiListButton("校验当前代理会话", onClick = onSyncProfile)
+                        MochiListButton(
+                            text = "退出当前账号",
+                            destructive = true,
+                            centered = true,
+                            onClick = onRequestSignOut,
+                        )
+                    }
                 }
             }
         }
@@ -1223,11 +1665,39 @@ private fun HistoryScreen(
 
 private fun routeTitle(route: String): String = when (route) {
     RouteHome -> "风梨通行证"
+    RouteAccounts -> "账号管理"
     RouteProfile -> "编辑资料"
     RouteSecurity -> "账号安全"
     RouteDevices -> "在线设备"
     RouteHistory -> "授权记录"
     else -> route
+}
+
+private data class InstalledAppStatus(
+    val installed: Boolean,
+    val versionCode: Int,
+    val versionName: String,
+)
+
+private fun queryInstalledAppStatus(context: Context, packageName: String): InstalledAppStatus {
+    if (packageName.isBlank()) return InstalledAppStatus(false, 0, "")
+    return runCatching {
+        val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
+        } else {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(packageName, 0)
+        }
+        val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info.longVersionCode.toInt()
+        } else {
+            @Suppress("DEPRECATION")
+            info.versionCode
+        }
+        InstalledAppStatus(true, code, info.versionName.orEmpty())
+    }.getOrElse {
+        InstalledAppStatus(false, 0, "")
+    }
 }
 
 private fun installApkFile(context: Context, apkFile: File, onToast: (String) -> Unit) {

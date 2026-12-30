@@ -6,6 +6,11 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
+    <queries>
+        <package android:name="cn.edu.cqupt.better" />
+        <package android:name="cn.edu.cqupt.better.mochi" />
+    </queries>
+
     <application
         android:allowBackup="false"
         android:label="风梨通行证"

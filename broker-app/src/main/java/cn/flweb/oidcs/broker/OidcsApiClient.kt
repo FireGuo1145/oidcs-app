@@ -558,6 +558,20 @@ class OidcsApiClient {
         return updated
     }
 
+    suspend fun fetchAnnouncements(serverUrl: String): List<AnnouncementItem> = withContext(Dispatchers.IO) {
+        val base = BrokerStore.normalizeServerUrl(serverUrl)
+        val req = Request.Builder().url("$base/api/broker/announcements").get().build()
+        val body = execute(req)
+        json.decodeFromString<AnnouncementsResponse>(body).announcements
+    }
+
+    suspend fun fetchAppsCatalog(serverUrl: String): List<CatalogAppItem> = withContext(Dispatchers.IO) {
+        val base = BrokerStore.normalizeServerUrl(serverUrl)
+        val req = Request.Builder().url("$base/api/broker/apps").get().build()
+        val body = execute(req)
+        json.decodeFromString<AppsCatalogResponse>(body).apps
+    }
+
     suspend fun checkAppUpdate(
         serverUrl: String,
         currentVersionCode: Int,
@@ -713,6 +727,16 @@ class OidcsApiClient {
     @Serializable
     private data class SecuritySettingPayload(
         @SerialName("new_device_verification_enabled") val newDeviceVerificationEnabled: Boolean = true,
+    )
+
+    @Serializable
+    private data class AnnouncementsResponse(
+        val announcements: List<AnnouncementItem> = emptyList(),
+    )
+
+    @Serializable
+    private data class AppsCatalogResponse(
+        val apps: List<CatalogAppItem> = emptyList(),
     )
 
     @Serializable
