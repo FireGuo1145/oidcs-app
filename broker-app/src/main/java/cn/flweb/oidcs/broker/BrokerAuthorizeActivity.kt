@@ -223,9 +223,8 @@ private fun BrokerAuthorizeScreen(
     val context = androidx.compose.ui.platform.LocalContext.current
 
     fun openWebViewLogin() {
-        val intent = Intent(context, WebViewLoginActivity::class.java).apply {
-            putExtra(WebViewLoginActivity.EXTRA_SERVER_URL, request.serverUrl)
-            putExtra(WebViewLoginActivity.EXTRA_CLEAR_COOKIES, true)
+        val intent = Intent(context, NativeLoginActivity::class.java).apply {
+            putExtra(NativeLoginActivity.EXTRA_SERVER_URL, request.serverUrl)
         }
         loginLauncher.launch(intent)
     }
@@ -344,7 +343,7 @@ private fun BrokerAuthorizeScreen(
                         )
                     }
                     MochiListButton(
-                        text = if (accounts.isEmpty()) "内嵌浏览器登录账号" else "使用其他账号登录",
+                        text = if (accounts.isEmpty()) "登录账号" else "使用其他账号登录",
                         onClick = { openWebViewLogin() },
                     )
                 }

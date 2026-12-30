@@ -19,6 +19,19 @@ import java.io.IOException
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
+sealed class NativeLoginResult {
+    data class Authenticated(val account: BrokerAccount) : NativeLoginResult()
+    data class VerificationRequired(
+        val verificationToken: String,
+        val methods: List<String>,
+        val maskedEmail: String,
+        val riskScore: Int,
+        val riskReasons: List<String>,
+        val newDevice: Boolean,
+        val totpEnabled: Boolean,
+    ) : NativeLoginResult()
+}
+
 sealed class ExchangeAuthResult {
     data class Authenticated(val account: BrokerAccount) : ExchangeAuthResult()
     data class DeviceVerificationRequired(
@@ -55,6 +68,108 @@ class OidcsApiClient {
         val req = Request.Builder().url("$base/api/broker/config").get().build()
         val body = execute(req)
         json.decodeFromString<BrokerConfig>(body)
+    }
+
+    suspend fun loginWithPassword(
+        serverUrl: String,
+        brokerClientId: String,
+        identifier: String,
+        password: String,
+        recaptchaToken: String,
+        deviceFingerprint: String,
+        deviceName: String,
+    ): NativeLoginResult = withContext(Dispatchers.IO) {
+        val base = BrokerStore.normalizeServerUrl(serverUrl)
+        val payload = buildJsonObject {
+            put("broker_client_id", brokerClientId)
+            put("identifier", identifier.trim())
+            put("password", password)
+            if (recaptchaToken.isNotBlank()) put("recaptcha_token", recaptchaToken)
+            put(
+                "device",
+                buildJsonObject {
+                    put("fingerprint", deviceFingerprint)
+                    put("name", deviceName)
+                },
+            )
+        }
+        val req = Request.Builder()
+            .url("$base/api/broker/mobile/auth/password")
+            .post(payload.toString().toRequestBody(jsonMedia))
+            .build()
+        val body = execute(req)
+        val resp = json.decodeFromString<ExchangeResponse>(body)
+        if (resp.next == "verification_required") {
+            return@withContext NativeLoginResult.VerificationRequired(
+                verificationToken = resp.verificationToken,
+                methods = resp.methods.ifEmpty { listOf("email") },
+                maskedEmail = resp.maskedEmail,
+                riskScore = resp.riskScore,
+                riskReasons = resp.riskReasons,
+                newDevice = resp.newDevice,
+                totpEnabled = resp.totpEnabled,
+            )
+        }
+        NativeLoginResult.Authenticated(
+            BrokerAccount(
+                serverUrl = base,
+                brokerClientId = brokerClientId,
+                accessToken = resp.accessToken,
+                refreshToken = resp.refreshToken,
+                idToken = resp.idToken,
+                scope = resp.scope.ifBlank { BrokerContract.DEFAULT_BROKER_SCOPE },
+                user = resp.user,
+                deviceId = resp.device?.id.orEmpty(),
+                deviceName = resp.device?.deviceName.orEmpty().ifBlank { deviceName },
+                updatedAtEpochMs = System.currentTimeMillis(),
+            ),
+        )
+    }
+
+    suspend fun sendNativeLoginCode(serverUrl: String, verificationToken: String): String = withContext(Dispatchers.IO) {
+        val base = BrokerStore.normalizeServerUrl(serverUrl)
+        val payload = buildJsonObject { put("verification_token", verificationToken) }
+        val req = Request.Builder()
+            .url("$base/api/broker/mobile/auth/send-code")
+            .post(payload.toString().toRequestBody(jsonMedia))
+            .build()
+        val body = execute(req)
+        val parsed = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+        parsed.stringField("masked_email")
+    }
+
+    suspend fun verifyNativeLogin(
+        serverUrl: String,
+        brokerClientId: String,
+        verificationToken: String,
+        method: String,
+        code: String,
+        fallbackDeviceName: String,
+    ): BrokerAccount = withContext(Dispatchers.IO) {
+        val base = BrokerStore.normalizeServerUrl(serverUrl)
+        val payload = buildJsonObject {
+            put("verification_token", verificationToken)
+            put("method", method)
+            put("code", code.trim())
+        }
+        val req = Request.Builder()
+            .url("$base/api/broker/mobile/auth/verify")
+            .post(payload.toString().toRequestBody(jsonMedia))
+            .build()
+        val body = execute(req)
+        val resp = json.decodeFromString<ExchangeResponse>(body)
+        BrokerAccount(
+            serverUrl = base,
+            brokerClientId = brokerClientId,
+            accessToken = resp.accessToken,
+            refreshToken = resp.refreshToken,
+            idToken = resp.idToken,
+            scope = resp.scope.ifBlank { BrokerContract.DEFAULT_BROKER_SCOPE },
+            user = resp.user,
+            deviceId = resp.device?.id.orEmpty(),
+            deviceName = resp.device?.deviceName.orEmpty().ifBlank { fallbackDeviceName },
+            updatedAtEpochMs = System.currentTimeMillis(),
+        )
     }
 
     suspend fun exchangeAuthCode(
@@ -485,6 +600,11 @@ class OidcsApiClient {
         val next: String = "",
         @SerialName("verification_token") val verificationToken: String = "",
         @SerialName("masked_email") val maskedEmail: String = "",
+        val methods: List<String> = emptyList(),
+        @SerialName("risk_score") val riskScore: Int = 0,
+        @SerialName("risk_reasons") val riskReasons: List<String> = emptyList(),
+        @SerialName("new_device") val newDevice: Boolean = false,
+        @SerialName("totp_enabled") val totpEnabled: Boolean = false,
         @SerialName("access_token") val accessToken: String = "",
         @SerialName("refresh_token") val refreshToken: String = "",
         @SerialName("id_token") val idToken: String = "",

@@ -112,9 +112,8 @@ private fun BrokerAppRoot(store: BrokerStore, api: OidcsApiClient) {
     }
 
     fun launchWebViewLogin(clearCookies: Boolean = true) {
-        val intent = Intent(context, WebViewLoginActivity::class.java).apply {
-            putExtra(WebViewLoginActivity.EXTRA_SERVER_URL, serverUrl)
-            putExtra(WebViewLoginActivity.EXTRA_CLEAR_COOKIES, clearCookies)
+        val intent = Intent(context, NativeLoginActivity::class.java).apply {
+            putExtra(NativeLoginActivity.EXTRA_SERVER_URL, serverUrl)
         }
         loginLauncher.launch(intent)
     }
@@ -310,12 +309,12 @@ private fun HomeScreen(
                     MochiAvatar(initials = "ID", size = 64.dp)
                     Text("尚未登录账号", style = MochiTheme.textStyles.titleLarge)
                     Text(
-                        text = "在内嵌浏览器登录后，即可作为本机 Broker 为其他应用代理授权",
+                        text = "登录账号后即可作为本机代理为其他应用授权，或扫码快速登录网页",
                         style = MochiTheme.textStyles.subhead,
                         color = MochiTheme.colorScheme.onSurfaceVariant,
                     )
                     MochiButton(onClick = onOpenWebLogin) {
-                        Text("内嵌浏览器登录")
+                        Text("登录账号")
                     }
                 }
             }

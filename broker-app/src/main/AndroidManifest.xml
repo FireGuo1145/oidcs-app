@@ -22,7 +22,19 @@
             </intent-filter>
         </activity>
 
-        <!-- 内嵌浏览器登录页（独立 Activity，避免 WebView 与液态玻璃 backdrop 冲突） -->
+        <!-- 原生账号密码登录页 -->
+        <activity
+            android:name=".NativeLoginActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- 专用人机验证内嵌页 -->
+        <activity
+            android:name=".CaptchaWebViewActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- 内嵌浏览器登录页（保留兼容） -->
         <activity
             android:name=".WebViewLoginActivity"
             android:exported="false"
