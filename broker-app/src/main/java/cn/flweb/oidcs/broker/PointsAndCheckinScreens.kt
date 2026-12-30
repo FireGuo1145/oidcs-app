@@ -260,7 +260,7 @@ fun CheckInScreen(
                 MochiListSection(header = "成长与明细") {
                     MochiListRow(
                         title = "等级成长",
-                        subtitle = "Lv.${st.level} ${st.levelTitle} · 当前经验 ${st.currentLevelExp}/${st.nextLevelExp}",
+                        subtitle = "Lv.${st.level} · 当前经验 ${st.currentLevelExp}/${st.nextLevelExp}",
                         value = "Lv.${st.level}",
                         chevron = true,
                         leading = { MochiLucideIcon("trending-up") },
@@ -268,7 +268,7 @@ fun CheckInScreen(
                     )
                     MochiListRow(
                         title = "积分获取明细",
-                        subtitle = "当前积分 ${st.points}（暂未开放兑换）",
+                        subtitle = "当前积分 ${st.points}",
                         value = "${st.points}",
                         chevron = true,
                         leading = { MochiLucideIcon("coins") },
@@ -441,7 +441,7 @@ fun LevelGrowthScreen(
                     ) {
                         Column {
                             Text(
-                                text = "Lv.${st.level}  ${st.levelTitle}",
+                                text = "Lv.${st.level}",
                                 style = MochiTheme.textStyles.titleLarge,
                             )
                             Text(
@@ -502,30 +502,6 @@ fun LevelGrowthScreen(
                         value = "+5/次",
                         leading = { MochiLucideIcon("message-square") },
                     )
-                    MochiListRow(
-                        title = "成长曲线说明",
-                        subtitle = "前 10 级成长较快（坚持签到约 1 个月可升至 Lv.10），10 级以后每级所需经验逐步提高",
-                        leading = { MochiLucideIcon("sparkles") },
-                    )
-                }
-            }
-
-            item(key = "lvl_milestones") {
-                MochiListSection(header = "等级里程碑（Lv.1 ~ Lv.20）") {
-                    st.levelMilestones.forEach { m ->
-                        val statusText = when {
-                            m.level < st.level -> "已达成"
-                            m.level == st.level -> "当前"
-                            else -> "需累计 ${m.totalExp}"
-                        }
-                        MochiListRow(
-                            title = "Lv.${m.level}  ${m.title}",
-                            subtitle = "累计 ${m.totalExp} 经验 · 升至下一级需 ${m.nextExpReq} 经验",
-                            value = statusText,
-                            checked = m.level == st.level,
-                            leading = { MochiLucideIcon(if (m.level <= st.level) "award" else "lock") },
-                        )
-                    }
                 }
             }
         }
@@ -584,16 +560,15 @@ fun PointsLedgerScreen(
         val st = stats
         if (st != null) {
             item(key = "pts_summary") {
-                MochiListSection(header = "当前资产（积分暂未开放兑换）") {
+                MochiListSection(header = "积分与经验") {
                     MochiListRow(
                         title = "当前积分",
-                        subtitle = "连续签到可获得更多积分，后续将陆续开放用途",
                         value = "${st.points}",
                         leading = { MochiLucideIcon("coins") },
                     )
                     MochiListRow(
                         title = "当前经验值",
-                        subtitle = "Lv.${st.level} ${st.levelTitle}",
+                        subtitle = "Lv.${st.level}",
                         value = "${st.exp}",
                         leading = { MochiLucideIcon("trending-up") },
                     )

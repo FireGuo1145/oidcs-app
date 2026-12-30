@@ -197,21 +197,12 @@ data class StreakRewardRule(
 )
 
 @Serializable
-data class LevelMilestone(
-    val level: Int = 1,
-    val title: String = "",
-    @SerialName("total_exp") val totalExp: Long = 0L,
-    @SerialName("next_exp_req") val nextExpReq: Long = 0L,
-)
-
-@Serializable
 data class CommunityMeStats(
     val uid: String = "",
     @SerialName("is_admin") val isAdmin: Boolean = false,
     val points: Long = 0L,
     val exp: Long = 0L,
     val level: Int = 1,
-    @SerialName("level_title") val levelTitle: String = "萌新风梨",
     @SerialName("current_level_exp") val currentLevelExp: Long = 0L,
     @SerialName("next_level_exp") val nextLevelExp: Long = 30L,
     val progress: Double = 0.0,
@@ -228,7 +219,6 @@ data class CommunityMeStats(
     @SerialName("next_reward_points") val nextRewardPoints: Int = 10,
     @SerialName("next_reward_exp") val nextRewardExp: Int = 15,
     @SerialName("streak_rewards") val streakRewards: List<StreakRewardRule> = emptyList(),
-    @SerialName("level_milestones") val levelMilestones: List<LevelMilestone> = emptyList(),
     @SerialName("already_checked_in") val alreadyCheckedIn: Boolean = false,
     @SerialName("leveled_up") val leveledUp: Boolean = false,
 )

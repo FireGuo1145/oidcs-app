@@ -878,7 +878,7 @@ private fun MeTab(
                         text = activeAccount.user.username.ifBlank { activeAccount.user.uid },
                         style = MochiTheme.textStyles.titleLarge,
                     )
-                    val levelTag = communityStats?.let { "Lv.${it.level} ${it.levelTitle} · ${it.points} 积分" }
+                    val levelTag = communityStats?.let { "Lv.${it.level} · ${it.points} 积分" }
                     Text(
                         text = levelTag ?: activeAccount.user.email.ifBlank { "UID ${activeAccount.user.uid}" },
                         style = MochiTheme.textStyles.subhead,
@@ -919,9 +919,9 @@ private fun MeTab(
                 MochiListRow(
                     title = "等级成长",
                     subtitle = if (communityStats != null) {
-                        "Lv.${communityStats.level} ${communityStats.levelTitle} · 经验 ${communityStats.currentLevelExp}/${communityStats.nextLevelExp}"
+                        "Lv.${communityStats.level} · 经验 ${communityStats.currentLevelExp}/${communityStats.nextLevelExp}"
                     } else {
-                        "查看社区等级规则与升级进度"
+                        "查看社区等级与升级进度"
                     },
                     value = communityStats?.let { "Lv.${it.level}" },
                     chevron = true,
@@ -931,7 +931,7 @@ private fun MeTab(
                 MochiListRow(
                     title = "积分获取明细",
                     subtitle = if (communityStats != null) {
-                        "当前积分 ${communityStats.points}（暂未开放兑换）"
+                        "当前积分 ${communityStats.points}"
                     } else {
                         "查看积分与经验变动记录"
                     },

@@ -511,7 +511,7 @@ fun PostDetailScreen(
             }
 
             item(key = "reply_box") {
-                MochiListSection(header = "发表回复（支持 Markdown，不解析 HTML）") {
+                MochiListSection(header = "发表回复") {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -618,8 +618,7 @@ fun MarkdownComposerScreen(
     var selectedBoardId by remember { mutableStateOf(initialBoardId) }
     var selectedCategoryId by remember { mutableStateOf("") }
     var title by remember { mutableStateOf("") }
-    var content by remember { mutableStateOf("") }
-    var previewOnly by remember { mutableStateOf(false) }
+    val editorState = remember { WysiwygEditorState() }
     var submitting by remember { mutableStateOf(false) }
     var uploadingImg by remember { mutableStateOf(false) }
     var showExternalImgDialog by remember { mutableStateOf(false) }
@@ -659,7 +658,7 @@ fun MarkdownComposerScreen(
             }.onSuccess { (url, updatedAcc) ->
                 store.upsertAccount(updatedAcc)
                 onAccountUpdated()
-                content = if (content.isBlank()) "![图片]($url)\n" else "$content\n![图片]($url)\n"
+                editorState.insertImage(url, "图片")
                 onToast("图片已上传并插入")
             }.onFailure { e ->
                 onToast("上传失败：${e.message}")
@@ -671,14 +670,6 @@ fun MarkdownComposerScreen(
     MochiLazyCompactTitleScaffold(
         title = "发布帖子",
         navigationIcon = navigationIcon,
-        actions = {
-            MochiBarIconButton(
-                onClick = { previewOnly = !previewOnly },
-                modifier = Modifier.semantics { contentDescription = if (previewOnly) "返回编辑" else "全屏预览" },
-            ) {
-                MochiLucideIcon(if (previewOnly) "pencil" else "eye")
-            }
-        },
     ) {
         if (activeAccount == null) {
             item(key = "composer_need_login") {
@@ -754,77 +745,30 @@ fun MarkdownComposerScreen(
         }
 
         item(key = "composer_editor") {
-            MochiListSection(header = if (previewOnly) "所见即所得预览" else "Markdown 编辑器（不支持任意 HTML）") {
+            MochiListSection(header = "正文内容") {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    if (!previewOnly) {
-                        MochiTextField(
-                            value = title,
-                            onValueChange = { title = it },
-                            placeholder = "输入帖子标题",
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-
-                        // Markdown 快捷格式工具栏
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            FormatToolChip("标题") { content += "\n## 标题\n" }
-                            FormatToolChip("加粗") { content += "**加粗文字**" }
-                            FormatToolChip("斜体") { content += "*斜体文字*" }
-                            FormatToolChip("引用") { content += "\n> 引用内容\n" }
-                            FormatToolChip("代码") { content += "\n```\n代码\n```\n" }
-                            FormatToolChip("列表") { content += "\n- 列表项\n" }
-                            FormatToolChip("链接") { showLinkDialog = true }
-                            FormatToolChip("外站图片") { showExternalImgDialog = true }
-                            if (isAdmin) {
-                                FormatToolChip(if (uploadingImg) "上传中…" else "上传图片") {
-                                    if (!uploadingImg) adminImagePicker.launch("image/*")
-                                }
-                            }
-                        }
-
-                        MochiTextField(
-                            value = content,
-                            onValueChange = { content = it },
-                            placeholder = "支持 Markdown 语法；普通用户请通过「外站图片」插入 https:// 图片链接",
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-
-                    // 实时所见即所得渲染预览
-                    Text(
-                        text = "实时预览",
-                        style = MochiTheme.textStyles.bodySmall,
-                        color = MochiTheme.colorScheme.onSurfaceVariant,
+                    MochiTextField(
+                        value = title,
+                        onValueChange = { title = it },
+                        placeholder = "输入帖子标题",
+                        modifier = Modifier.fillMaxWidth(),
                     )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(MochiTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
-                            .padding(12.dp),
-                    ) {
-                        if (content.isBlank()) {
-                            Text(
-                                text = "输入内容后将在此实时呈现排版效果…",
-                                style = MochiTheme.textStyles.bodySmall,
-                                color = MochiTheme.colorScheme.onSurfaceVariant,
-                            )
-                        } else {
-                            SafeMarkdownContent(
-                                markdown = content,
-                                onLinkClick = { onToast("预览模式下链接将在发布后支持点击") },
-                            )
-                        }
-                    }
+
+                    WysiwygMarkdownEditor(
+                        state = editorState,
+                        isAdmin = isAdmin,
+                        uploadingImg = uploadingImg,
+                        onInsertExternalImage = { showExternalImgDialog = true },
+                        onUploadAdminImage = {
+                            if (!uploadingImg) adminImagePicker.launch("image/*")
+                        },
+                        onInsertLink = { showLinkDialog = true },
+                    )
 
                     MochiButton(
                         onClick = {
@@ -837,7 +781,8 @@ fun MarkdownComposerScreen(
                                 onToast("当前所选栏目或分类仅限管理员发帖")
                                 return@MochiButton
                             }
-                            if (title.isBlank() || content.isBlank()) {
+                            val markdownBody = editorState.toMarkdown()
+                            if (title.isBlank() || markdownBody.isBlank()) {
                                 onToast("请填写标题和正文")
                                 return@MochiButton
                             }
@@ -850,7 +795,7 @@ fun MarkdownComposerScreen(
                                         boardId = selectedBoard.id,
                                         categoryId = selectedCategory.id,
                                         title = title,
-                                        content = content,
+                                        content = markdownBody,
                                     )
                                 }.onSuccess { (created, updatedAcc) ->
                                     store.upsertAccount(updatedAcc)
@@ -877,13 +822,13 @@ fun MarkdownComposerScreen(
         visible = showExternalImgDialog,
         onDismissRequest = { showExternalImgDialog = false },
         title = "插入外站图片",
-        message = "请输入以 https:// 或 http:// 开头的图片直链地址。",
+        message = "请输入图片链接地址。",
         actions = persistentListOf(
             MochiDialogAction("取消", MochiDialogActionRole.Cancel) { showExternalImgDialog = false },
             MochiDialogAction("插入", MochiDialogActionRole.Default) {
                 val u = externalImgUrl.trim()
                 if (u.startsWith("http://") || u.startsWith("https://")) {
-                    content = if (content.isBlank()) "![图片]($u)\n" else "$content\n![图片]($u)\n"
+                    editorState.insertImage(u, "图片")
                     externalImgUrl = ""
                     showExternalImgDialog = false
                 } else {
@@ -905,14 +850,13 @@ fun MarkdownComposerScreen(
         visible = showLinkDialog,
         onDismissRequest = { showLinkDialog = false },
         title = "插入链接",
-        message = "链接将通过无 Cookie 的隔离浏览器打开。",
+        message = "输入链接显示文字与网址。",
         actions = persistentListOf(
             MochiDialogAction("取消", MochiDialogActionRole.Cancel) { showLinkDialog = false },
             MochiDialogAction("插入", MochiDialogActionRole.Default) {
                 val u = linkUrl.trim()
                 if (u.startsWith("http://") || u.startsWith("https://")) {
-                    val label = linkLabel.trim().ifBlank { u }
-                    content += "[$label]($u)"
+                    editorState.insertLink(linkLabel.trim(), u)
                     linkLabel = ""
                     linkUrl = ""
                     showLinkDialog = false
@@ -936,19 +880,6 @@ fun MarkdownComposerScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
         }
-    }
-}
-
-@Composable
-private fun FormatToolChip(label: String, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(MochiTheme.colorScheme.surfaceVariant)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-    ) {
-        Text(text = label, style = MochiTheme.textStyles.bodySmall)
     }
 }
 
