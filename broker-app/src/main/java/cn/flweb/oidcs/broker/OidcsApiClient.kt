@@ -558,11 +558,189 @@ class OidcsApiClient {
         return updated
     }
 
-    suspend fun fetchAnnouncements(serverUrl: String): List<AnnouncementItem> = withContext(Dispatchers.IO) {
+    suspend fun fetchCommunityBoards(
+        serverUrl: String,
+        accessToken: String = "",
+    ): Pair<List<CommunityBoard>, Boolean> = withContext(Dispatchers.IO) {
         val base = BrokerStore.normalizeServerUrl(serverUrl)
-        val req = Request.Builder().url("$base/api/broker/announcements").get().build()
+        val builder = Request.Builder().url("$base/api/broker/community/boards").get()
+        if (accessToken.isNotBlank()) builder.header("Authorization", "Bearer $accessToken")
+        val body = execute(builder.build())
+        val resp = json.decodeFromString<CommunityBoardsResponse>(body)
+        resp.boards to resp.isAdmin
+    }
+
+    suspend fun fetchCommunityPosts(
+        serverUrl: String,
+        boardId: String = "",
+        categoryId: String = "",
+        page: Int = 1,
+    ): List<CommunityPost> = withContext(Dispatchers.IO) {
+        val base = BrokerStore.normalizeServerUrl(serverUrl)
+        val params = buildList {
+            if (boardId.isNotBlank()) add("board_id=${URLEncoder.encode(boardId, "UTF-8")}")
+            if (categoryId.isNotBlank()) add("category_id=${URLEncoder.encode(categoryId, "UTF-8")}")
+            add("page=$page")
+            add("limit=30")
+        }.joinToString("&")
+        val req = Request.Builder().url("$base/api/broker/community/posts?$params").get().build()
         val body = execute(req)
-        json.decodeFromString<AnnouncementsResponse>(body).announcements
+        json.decodeFromString<CommunityPostsResponse>(body).posts
+    }
+
+    suspend fun fetchCommunityPostDetail(
+        serverUrl: String,
+        postId: String,
+    ): CommunityPostDetail = withContext(Dispatchers.IO) {
+        val base = BrokerStore.normalizeServerUrl(serverUrl)
+        val req = Request.Builder()
+            .url("$base/api/broker/community/posts/${URLEncoder.encode(postId, "UTF-8")}")
+            .get()
+            .build()
+        val body = execute(req)
+        json.decodeFromString<CommunityPostDetail>(body)
+    }
+
+    suspend fun createCommunityPost(
+        account: BrokerAccount,
+        store: BrokerStore,
+        boardId: String,
+        categoryId: String,
+        title: String,
+        content: String,
+    ): Pair<CommunityPost, BrokerAccount> {
+        return withAutoRefresh(account, store) { active ->
+            val payload = buildJsonObject {
+                put("board_id", boardId)
+                put("category_id", categoryId)
+                put("title", title.trim())
+                put("content", content.trim())
+            }
+            val req = Request.Builder()
+                .url("${active.serverUrl}/api/broker/community/posts")
+                .header("Authorization", "Bearer ${active.accessToken}")
+                .post(payload.toString().toRequestBody(jsonMedia))
+                .build()
+            val body = execute(req)
+            json.decodeFromString<CreatePostResponse>(body).post
+        }
+    }
+
+    suspend fun deleteCommunityPost(
+        account: BrokerAccount,
+        store: BrokerStore,
+        postId: String,
+    ): BrokerAccount {
+        val (_, updated) = withAutoRefresh(account, store) { active ->
+            val req = Request.Builder()
+                .url("${active.serverUrl}/api/broker/community/posts/${URLEncoder.encode(postId, "UTF-8")}")
+                .header("Authorization", "Bearer ${active.accessToken}")
+                .delete()
+                .build()
+            execute(req)
+        }
+        return updated
+    }
+
+    suspend fun createCommunityReply(
+        account: BrokerAccount,
+        store: BrokerStore,
+        postId: String,
+        content: String,
+    ): Pair<CommunityReply, BrokerAccount> {
+        return withAutoRefresh(account, store) { active ->
+            val payload = buildJsonObject { put("content", content.trim()) }
+            val req = Request.Builder()
+                .url("${active.serverUrl}/api/broker/community/posts/${URLEncoder.encode(postId, "UTF-8")}/replies")
+                .header("Authorization", "Bearer ${active.accessToken}")
+                .post(payload.toString().toRequestBody(jsonMedia))
+                .build()
+            val body = execute(req)
+            json.decodeFromString<CreateReplyResponse>(body).reply
+        }
+    }
+
+    suspend fun uploadCommunityImage(
+        account: BrokerAccount,
+        store: BrokerStore,
+        imageBytes: ByteArray,
+        mimeType: String,
+        fileName: String,
+    ): Pair<String, BrokerAccount> {
+        return withAutoRefresh(account, store) { active ->
+            val multipart = MultipartBody.Builder()
+                .setType(MultipartBody.FORM)
+                .addFormDataPart("image", fileName, imageBytes.toRequestBody(mimeType.toMediaType()))
+                .build()
+            val req = Request.Builder()
+                .url("${active.serverUrl}/api/broker/community/upload-image")
+                .header("Authorization", "Bearer ${active.accessToken}")
+                .post(multipart)
+                .build()
+            val body = execute(req)
+            val parsed = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+            parsed.stringField("url")
+        }
+    }
+
+    suspend fun fetchCommunityMe(
+        account: BrokerAccount,
+        store: BrokerStore,
+    ): Pair<CommunityMeStats, BrokerAccount> {
+        return withAutoRefresh(account, store) { active ->
+            val req = Request.Builder()
+                .url("${active.serverUrl}/api/broker/community/me")
+                .header("Authorization", "Bearer ${active.accessToken}")
+                .get()
+                .build()
+            val body = execute(req)
+            json.decodeFromString<CommunityMeStats>(body)
+        }
+    }
+
+    suspend fun performDailyCheckin(
+        account: BrokerAccount,
+        store: BrokerStore,
+    ): Pair<CommunityMeStats, BrokerAccount> {
+        return withAutoRefresh(account, store) { active ->
+            val req = Request.Builder()
+                .url("${active.serverUrl}/api/broker/community/checkin")
+                .header("Authorization", "Bearer ${active.accessToken}")
+                .post("{}".toRequestBody(jsonMedia))
+                .build()
+            val body = execute(req)
+            json.decodeFromString<CommunityMeStats>(body)
+        }
+    }
+
+    suspend fun fetchPointLogs(
+        account: BrokerAccount,
+        store: BrokerStore,
+    ): Pair<List<UserPointLog>, BrokerAccount> {
+        return withAutoRefresh(account, store) { active ->
+            val req = Request.Builder()
+                .url("${active.serverUrl}/api/broker/community/points-logs?limit=60")
+                .header("Authorization", "Bearer ${active.accessToken}")
+                .get()
+                .build()
+            val body = execute(req)
+            json.decodeFromString<PointLogsResponse>(body).logs
+        }
+    }
+
+    suspend fun fetchCheckinHistory(
+        account: BrokerAccount,
+        store: BrokerStore,
+    ): Pair<List<UserCheckinRecord>, BrokerAccount> {
+        return withAutoRefresh(account, store) { active ->
+            val req = Request.Builder()
+                .url("${active.serverUrl}/api/broker/community/checkin-history?limit=30")
+                .header("Authorization", "Bearer ${active.accessToken}")
+                .get()
+                .build()
+            val body = execute(req)
+            json.decodeFromString<CheckinHistoryResponse>(body).checkins
+        }
     }
 
     suspend fun fetchAppsCatalog(serverUrl: String): List<CatalogAppItem> = withContext(Dispatchers.IO) {
@@ -730,8 +908,34 @@ class OidcsApiClient {
     )
 
     @Serializable
-    private data class AnnouncementsResponse(
-        val announcements: List<AnnouncementItem> = emptyList(),
+    private data class CommunityBoardsResponse(
+        val boards: List<CommunityBoard> = emptyList(),
+        @SerialName("is_admin") val isAdmin: Boolean = false,
+    )
+
+    @Serializable
+    private data class CommunityPostsResponse(
+        val posts: List<CommunityPost> = emptyList(),
+    )
+
+    @Serializable
+    private data class CreatePostResponse(
+        val post: CommunityPost = CommunityPost(),
+    )
+
+    @Serializable
+    private data class CreateReplyResponse(
+        val reply: CommunityReply = CommunityReply(),
+    )
+
+    @Serializable
+    private data class PointLogsResponse(
+        val logs: List<UserPointLog> = emptyList(),
+    )
+
+    @Serializable
+    private data class CheckinHistoryResponse(
+        val checkins: List<UserCheckinRecord> = emptyList(),
     )
 
     @Serializable

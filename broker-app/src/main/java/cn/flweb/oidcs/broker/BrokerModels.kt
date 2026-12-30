@@ -130,15 +130,132 @@ data class AppUpdateInfo(
 )
 
 @Serializable
-data class AnnouncementItem(
+data class CommunityCategory(
     val id: String = "",
+    @SerialName("board_id") val boardId: String = "",
+    val name: String = "",
+    @SerialName("sort_order") val sortOrder: Int = 0,
+    @SerialName("admin_only_post") val adminOnlyPost: Boolean = false,
+)
+
+@Serializable
+data class CommunityBoard(
+    val id: String = "",
+    val name: String = "",
+    val description: String = "",
+    @SerialName("icon_url") val iconUrl: String = "",
+    @SerialName("sort_order") val sortOrder: Int = 0,
+    @SerialName("admin_only_post") val adminOnlyPost: Boolean = false,
+    @SerialName("post_count") val postCount: Int = 0,
+    val categories: List<CommunityCategory> = emptyList(),
+)
+
+@Serializable
+data class CommunityPost(
+    val id: String = "",
+    @SerialName("board_id") val boardId: String = "",
+    @SerialName("board_name") val boardName: String = "",
+    @SerialName("category_id") val categoryId: String = "",
+    @SerialName("category_name") val categoryName: String = "",
+    @SerialName("author_uid") val authorUid: String = "",
+    @SerialName("author_username") val authorUsername: String = "",
+    @SerialName("author_avatar_url") val authorAvatarUrl: String = "",
+    @SerialName("author_level") val authorLevel: Int = 1,
+    @SerialName("author_is_admin") val authorIsAdmin: Boolean = false,
     val title: String = "",
     val content: String = "",
     val pinned: Boolean = false,
-    @SerialName("sort_order") val sortOrder: Int = 0,
-    val published: Boolean = true,
+    @SerialName("reply_count") val replyCount: Int = 0,
+    @SerialName("last_reply_at") val lastReplyAt: String = "",
     @SerialName("created_at") val createdAt: String = "",
-    @SerialName("updated_at") val updatedAt: String = "",
+)
+
+@Serializable
+data class CommunityReply(
+    val id: String = "",
+    @SerialName("post_id") val postId: String = "",
+    @SerialName("author_uid") val authorUid: String = "",
+    @SerialName("author_username") val authorUsername: String = "",
+    @SerialName("author_avatar_url") val authorAvatarUrl: String = "",
+    @SerialName("author_level") val authorLevel: Int = 1,
+    @SerialName("author_is_admin") val authorIsAdmin: Boolean = false,
+    val content: String = "",
+    @SerialName("created_at") val createdAt: String = "",
+)
+
+@Serializable
+data class CommunityPostDetail(
+    val post: CommunityPost = CommunityPost(),
+    val replies: List<CommunityReply> = emptyList(),
+)
+
+@Serializable
+data class StreakRewardRule(
+    val day: Int = 1,
+    val points: Int = 0,
+    val exp: Int = 0,
+)
+
+@Serializable
+data class LevelMilestone(
+    val level: Int = 1,
+    val title: String = "",
+    @SerialName("total_exp") val totalExp: Long = 0L,
+    @SerialName("next_exp_req") val nextExpReq: Long = 0L,
+)
+
+@Serializable
+data class CommunityMeStats(
+    val uid: String = "",
+    @SerialName("is_admin") val isAdmin: Boolean = false,
+    val points: Long = 0L,
+    val exp: Long = 0L,
+    val level: Int = 1,
+    @SerialName("level_title") val levelTitle: String = "萌新风梨",
+    @SerialName("current_level_exp") val currentLevelExp: Long = 0L,
+    @SerialName("next_level_exp") val nextLevelExp: Long = 30L,
+    val progress: Double = 0.0,
+    @SerialName("streak_days") val streakDays: Int = 0,
+    @SerialName("max_streak_days") val maxStreakDays: Int = 0,
+    @SerialName("total_checkins") val totalCheckins: Int = 0,
+    @SerialName("last_checkin_date") val lastCheckinDate: String = "",
+    @SerialName("checked_in_today") val checkedInToday: Boolean = false,
+    @SerialName("today_date") val todayDate: String = "",
+    @SerialName("today_rank") val todayRank: Int = 0,
+    @SerialName("today_points_awarded") val todayPointsAwarded: Int = 0,
+    @SerialName("today_exp_awarded") val todayExpAwarded: Int = 0,
+    @SerialName("today_total_checkins") val todayTotalCheckins: Int = 0,
+    @SerialName("next_reward_points") val nextRewardPoints: Int = 10,
+    @SerialName("next_reward_exp") val nextRewardExp: Int = 15,
+    @SerialName("streak_rewards") val streakRewards: List<StreakRewardRule> = emptyList(),
+    @SerialName("level_milestones") val levelMilestones: List<LevelMilestone> = emptyList(),
+    @SerialName("already_checked_in") val alreadyCheckedIn: Boolean = false,
+    @SerialName("leveled_up") val leveledUp: Boolean = false,
+)
+
+@Serializable
+data class UserCheckinRecord(
+    val id: String = "",
+    val uid: String = "",
+    @SerialName("check_date") val checkDate: String = "",
+    @SerialName("day_rank") val dayRank: Int = 0,
+    @SerialName("streak_days") val streakDays: Int = 1,
+    @SerialName("points_awarded") val pointsAwarded: Int = 0,
+    @SerialName("exp_awarded") val expAwarded: Int = 0,
+    @SerialName("created_at") val createdAt: String = "",
+)
+
+@Serializable
+data class UserPointLog(
+    val id: String = "",
+    val uid: String = "",
+    @SerialName("delta_points") val deltaPoints: Int = 0,
+    @SerialName("delta_exp") val deltaExp: Int = 0,
+    @SerialName("balance_points") val balancePoints: Long = 0L,
+    @SerialName("balance_exp") val balanceExp: Long = 0L,
+    val reason: String = "",
+    val note: String = "",
+    @SerialName("created_at") val createdAt: String = "",
 )
 
 @Serializable

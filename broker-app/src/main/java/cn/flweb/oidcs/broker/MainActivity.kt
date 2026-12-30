@@ -70,6 +70,12 @@ import java.util.Date
 import java.util.Locale
 
 private const val RouteHome = "home"
+private const val RouteBoard = "board"
+private const val RoutePostDetail = "post_detail"
+private const val RouteComposer = "composer"
+private const val RouteCheckIn = "checkin"
+private const val RouteLevelGrowth = "level_growth"
+private const val RoutePointsLedger = "points_ledger"
 private const val RouteAccounts = "accounts"
 private const val RouteProfile = "profile"
 private const val RouteSecurity = "security"
@@ -111,8 +117,25 @@ private fun BrokerAppRoot(store: BrokerStore, api: OidcsApiClient) {
     var showUpdateDialog by remember { mutableStateOf(false) }
     var downloadingUpdate by remember { mutableStateOf(false) }
     var downloadProgress by remember { mutableStateOf(0) }
+    var selectedBoard by remember { mutableStateOf<CommunityBoard?>(null) }
+    var selectedPostId by remember { mutableStateOf("") }
+    var composerInitialBoardId by remember { mutableStateOf("") }
+    var communityStats by remember { mutableStateOf<CommunityMeStats?>(null) }
 
     val activeAccount = accounts.firstOrNull { it.user.uid == activeUid } ?: accounts.firstOrNull()
+
+    LaunchedEffect(activeAccount?.user?.uid) {
+        val acc = activeAccount
+        if (acc == null) {
+            communityStats = null
+            return@LaunchedEffect
+        }
+        runCatching { api.fetchCommunityMe(acc, store) }
+            .onSuccess { (st, updatedAcc) ->
+                store.upsertAccount(updatedAcc)
+                communityStats = st
+            }
+    }
     val tabs = remember {
         persistentListOf(
             MochiTabItem(label = "首页", icon = { tint -> MochiLucideIcon("house", tint = tint) }),
@@ -181,7 +204,7 @@ private fun BrokerAppRoot(store: BrokerStore, api: OidcsApiClient) {
                     state = tabState,
                 ) { tabIndex ->
                     when (tabIndex) {
-                        0 -> AnnouncementsHomeTab(
+                        0 -> CommunityHomeTab(
                             serverUrl = serverUrl,
                             activeAccount = activeAccount,
                             api = api,
@@ -191,6 +214,23 @@ private fun BrokerAppRoot(store: BrokerStore, api: OidcsApiClient) {
                                     launchWebViewLogin(true)
                                 } else {
                                     context.startActivity(Intent(context, QrScanActivity::class.java))
+                                }
+                            },
+                            onOpenBoard = { board ->
+                                selectedBoard = board
+                                nav.push(RouteBoard)
+                            },
+                            onOpenPost = { postId ->
+                                selectedPostId = postId
+                                nav.push(RoutePostDetail)
+                            },
+                            onOpenComposer = {
+                                if (activeAccount == null) {
+                                    toast.show("发帖请先登录账号")
+                                    launchWebViewLogin(true)
+                                } else {
+                                    composerInitialBoardId = ""
+                                    nav.push(RouteComposer)
                                 }
                             },
                             onToast = { toast.show(it) },
@@ -212,6 +252,7 @@ private fun BrokerAppRoot(store: BrokerStore, api: OidcsApiClient) {
                         else -> MeTab(
                             accountsCount = accounts.size,
                             activeAccount = activeAccount,
+                            communityStats = communityStats,
                             historyCount = history.size,
                             api = api,
                             updateInfo = updateInfo,
@@ -225,6 +266,9 @@ private fun BrokerAppRoot(store: BrokerStore, api: OidcsApiClient) {
                                 }
                             },
                             onOpenLogin = { launchWebViewLogin(true) },
+                            onOpenCheckIn = { nav.push(RouteCheckIn) },
+                            onOpenLevelGrowth = { nav.push(RouteLevelGrowth) },
+                            onOpenPointsLedger = { nav.push(RoutePointsLedger) },
                             onOpenAccounts = { nav.push(RouteAccounts) },
                             onOpenProfile = { nav.push(RouteProfile) },
                             onOpenSecurity = { nav.push(RouteSecurity) },
@@ -237,6 +281,97 @@ private fun BrokerAppRoot(store: BrokerStore, api: OidcsApiClient) {
                         )
                     }
                 }
+
+                RouteBoard -> {
+                    val board = selectedBoard
+                    if (board != null) {
+                        BoardDetailScreen(
+                            serverUrl = serverUrl,
+                            board = board,
+                            activeAccount = activeAccount,
+                            api = api,
+                            navigationIcon = back,
+                            onOpenPost = { postId ->
+                                selectedPostId = postId
+                                nav.push(RoutePostDetail)
+                            },
+                            onOpenComposerForBoard = { bId ->
+                                if (activeAccount == null) {
+                                    toast.show("发帖请先登录账号")
+                                    launchWebViewLogin(true)
+                                } else {
+                                    composerInitialBoardId = bId
+                                    nav.push(RouteComposer)
+                                }
+                            },
+                            onToast = { toast.show(it) },
+                        )
+                    }
+                }
+
+                RoutePostDetail -> PostDetailScreen(
+                    serverUrl = serverUrl,
+                    postId = selectedPostId,
+                    activeAccount = activeAccount,
+                    isAdmin = communityStats?.isAdmin == true,
+                    store = store,
+                    api = api,
+                    navigationIcon = back,
+                    onRequireLogin = { launchWebViewLogin(true) },
+                    onDeleted = { nav.pop() },
+                    onAccountUpdated = { reloadLocal() },
+                    onToast = { toast.show(it) },
+                )
+
+                RouteComposer -> MarkdownComposerScreen(
+                    serverUrl = serverUrl,
+                    initialBoardId = composerInitialBoardId,
+                    activeAccount = activeAccount,
+                    store = store,
+                    api = api,
+                    navigationIcon = back,
+                    onRequireLogin = { launchWebViewLogin(true) },
+                    onPublished = { newPostId ->
+                        selectedPostId = newPostId
+                        nav.pop()
+                        nav.push(RoutePostDetail)
+                    },
+                    onAccountUpdated = { reloadLocal() },
+                    onToast = { toast.show(it) },
+                )
+
+                RouteCheckIn -> CheckInScreen(
+                    activeAccount = activeAccount,
+                    store = store,
+                    api = api,
+                    navigationIcon = back,
+                    onRequireLogin = { launchWebViewLogin(true) },
+                    onStatsUpdated = { communityStats = it },
+                    onAccountUpdated = { reloadLocal() },
+                    onOpenLevelGrowth = { nav.push(RouteLevelGrowth) },
+                    onOpenPointsLedger = { nav.push(RoutePointsLedger) },
+                    onToast = { toast.show(it) },
+                )
+
+                RouteLevelGrowth -> LevelGrowthScreen(
+                    activeAccount = activeAccount,
+                    store = store,
+                    api = api,
+                    navigationIcon = back,
+                    onRequireLogin = { launchWebViewLogin(true) },
+                    onAccountUpdated = { reloadLocal() },
+                    onToast = { toast.show(it) },
+                )
+
+                RoutePointsLedger -> PointsLedgerScreen(
+                    activeAccount = activeAccount,
+                    store = store,
+                    api = api,
+                    navigationIcon = back,
+                    onRequireLogin = { launchWebViewLogin(true) },
+                    onAccountUpdated = { reloadLocal() },
+                    onToast = { toast.show(it) },
+                )
 
                 RouteAccounts -> AccountManagementScreen(
                     accounts = accounts,
@@ -359,7 +494,7 @@ private fun BrokerAppRoot(store: BrokerStore, api: OidcsApiClient) {
                     if (downloadingUpdate) {
                         append("\n正在下载安装包... ${downloadProgress}%")
                     } else if (activeAccount == null) {
-                        append("\n\n下载安装包需要先登录风梨通行证账号。")
+                        append("\n\n下载安装包需要先登录风梨社区账号。")
                     }
                 }
             },
@@ -451,121 +586,6 @@ private fun BrokerAppRoot(store: BrokerStore, api: OidcsApiClient) {
 
         MochiToastHost(toast)
     }
-}
-
-@Composable
-private fun AnnouncementsHomeTab(
-    serverUrl: String,
-    activeAccount: BrokerAccount?,
-    api: OidcsApiClient,
-    onOpenQrScan: () -> Unit,
-    onToast: (String) -> Unit,
-) {
-    val scope = rememberCoroutineScope()
-    var announcements by remember { mutableStateOf<List<AnnouncementItem>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
-    var selectedAnnouncement by remember { mutableStateOf<AnnouncementItem?>(null) }
-
-    fun loadAnnouncements(showError: Boolean) {
-        loading = true
-        scope.launch {
-            runCatching { api.fetchAnnouncements(serverUrl) }
-                .onSuccess { announcements = it }
-                .onFailure { e -> if (showError) onToast("加载公告失败：${e.message}") }
-            loading = false
-        }
-    }
-
-    LaunchedEffect(serverUrl) {
-        loadAnnouncements(showError = false)
-    }
-
-    MochiLazyCompactTitleScaffold(
-        title = "风梨通行证",
-        actions = {
-            MochiBarGroup(navId = "home.actions") {
-                MochiBarGroupItem(
-                    onClick = { loadAnnouncements(showError = true) },
-                    modifier = Modifier.semantics { contentDescription = "刷新公告" },
-                    navId = "home.refresh",
-                    contentKey = "refresh",
-                ) {
-                    MochiLucideIcon("refresh-cw")
-                }
-                MochiBarGroupItem(
-                    onClick = onOpenQrScan,
-                    modifier = Modifier.semantics { contentDescription = "扫一扫" },
-                    navId = "home.scan",
-                    contentKey = "scan",
-                ) {
-                    MochiLucideIcon("scan-line")
-                }
-            }
-        },
-    ) {
-        if (loading && announcements.isEmpty()) {
-            item(key = "ann_loading") {
-                MochiEmptyState(
-                    title = "正在加载公告…",
-                    message = "正在获取最新系统通知",
-                    icon = { MochiLucideIcon("megaphone", size = 36.dp) },
-                )
-            }
-        } else if (announcements.isEmpty()) {
-            item(key = "ann_empty") {
-                MochiEmptyState(
-                    title = "暂无公告",
-                    message = if (activeAccount != null) {
-                        "当前没有新的系统公告，您可以下拉或点击右上角刷新。"
-                    } else {
-                        "当前没有新的系统公告，前往「我的」可登录通行证账号。"
-                    },
-                    icon = { MochiLucideIcon("megaphone", size = 36.dp) },
-                )
-            }
-        } else {
-            item(key = "ann_list") {
-                MochiListSection(header = "系统公告") {
-                    announcements.forEach { item ->
-                        val preview = item.content.replace("\n", " ").trim().let {
-                            if (it.length > 60) it.take(60) + "…" else it
-                        }
-                        MochiListRow(
-                            title = item.title,
-                            subtitle = preview,
-                            value = if (item.pinned) "置顶" else null,
-                            chevron = true,
-                            leading = {
-                                MochiLucideIcon(if (item.pinned) "pin" else "megaphone")
-                            },
-                            onClick = { selectedAnnouncement = item },
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    MochiDialog(
-        visible = selectedAnnouncement != null,
-        onDismissRequest = { selectedAnnouncement = null },
-        title = selectedAnnouncement?.title.orEmpty(),
-        message = buildString {
-            val ann = selectedAnnouncement
-            if (ann != null) {
-                if (ann.pinned) append("【置顶公告】\n")
-                append(ann.content)
-                if (ann.updatedAt.isNotBlank()) {
-                    append("\n\n更新于：${ann.updatedAt.replace("T", " ").take(19)}")
-                }
-            }
-        },
-        actions = persistentListOf(
-            MochiDialogAction("我知道了", MochiDialogActionRole.Default) {
-                selectedAnnouncement = null
-            },
-        ),
-    )
 }
 
 @Composable
@@ -662,7 +682,7 @@ private fun AppsCatalogTab(
             item(key = "apps_login_hint") {
                 MochiListSection(header = "登录提示") {
                     MochiListRow(
-                        title = "尚未登录风梨通行证",
+                        title = "尚未登录风梨社区",
                         subtitle = "下载与更新应用需要验证手机端登录会话",
                         value = "去登录",
                         chevron = true,
@@ -811,12 +831,16 @@ private fun AppsCatalogTab(
 private fun MeTab(
     accountsCount: Int,
     activeAccount: BrokerAccount?,
+    communityStats: CommunityMeStats?,
     historyCount: Int,
     api: OidcsApiClient,
     updateInfo: AppUpdateInfo?,
     checkingUpdate: Boolean,
     onOpenQrScan: () -> Unit,
     onOpenLogin: () -> Unit,
+    onOpenCheckIn: () -> Unit,
+    onOpenLevelGrowth: () -> Unit,
+    onOpenPointsLedger: () -> Unit,
     onOpenAccounts: () -> Unit,
     onOpenProfile: () -> Unit,
     onOpenSecurity: () -> Unit,
@@ -854,8 +878,9 @@ private fun MeTab(
                         text = activeAccount.user.username.ifBlank { activeAccount.user.uid },
                         style = MochiTheme.textStyles.titleLarge,
                     )
+                    val levelTag = communityStats?.let { "Lv.${it.level} ${it.levelTitle} · ${it.points} 积分" }
                     Text(
-                        text = activeAccount.user.email.ifBlank { "UID ${activeAccount.user.uid}" },
+                        text = levelTag ?: activeAccount.user.email.ifBlank { "UID ${activeAccount.user.uid}" },
                         style = MochiTheme.textStyles.subhead,
                         color = MochiTheme.colorScheme.onSurfaceVariant,
                     )
@@ -863,7 +888,7 @@ private fun MeTab(
                     MochiAvatar(initials = "ID", size = 64.dp)
                     Text("尚未登录账号", style = MochiTheme.textStyles.titleLarge)
                     Text(
-                        text = "登录账号后即可代理授权、扫码登录与下载应用",
+                        text = "登录账号后即可参与社区发帖、每日签到与代理授权",
                         style = MochiTheme.textStyles.subhead,
                         color = MochiTheme.colorScheme.onSurfaceVariant,
                     )
@@ -871,6 +896,50 @@ private fun MeTab(
                         Text("登录账号")
                     }
                 }
+            }
+        }
+
+        item(key = "me_community_growth") {
+            MochiListSection(header = "签到与积分等级") {
+                MochiListRow(
+                    title = "每日签到",
+                    subtitle = when {
+                        activeAccount == null -> "登录后签到可领积分与经验值"
+                        communityStats?.checkedInToday == true ->
+                            "今日第 ${communityStats.todayRank} 位签到 · 连签 ${communityStats.streakDays} 天"
+                        communityStats != null ->
+                            "今日签到可得 +${communityStats.nextRewardPoints} 积分 / +${communityStats.nextRewardExp} 经验"
+                        else -> "连续签到 7 天享最高奖励"
+                    },
+                    value = if (communityStats?.checkedInToday == true) "已签到" else "去签到",
+                    chevron = true,
+                    leading = { MochiLucideIcon("calendar-check") },
+                    onClick = onOpenCheckIn,
+                )
+                MochiListRow(
+                    title = "等级成长",
+                    subtitle = if (communityStats != null) {
+                        "Lv.${communityStats.level} ${communityStats.levelTitle} · 经验 ${communityStats.currentLevelExp}/${communityStats.nextLevelExp}"
+                    } else {
+                        "查看社区等级规则与升级进度"
+                    },
+                    value = communityStats?.let { "Lv.${it.level}" },
+                    chevron = true,
+                    leading = { MochiLucideIcon("trending-up") },
+                    onClick = onOpenLevelGrowth,
+                )
+                MochiListRow(
+                    title = "积分获取明细",
+                    subtitle = if (communityStats != null) {
+                        "当前积分 ${communityStats.points}（暂未开放兑换）"
+                    } else {
+                        "查看积分与经验变动记录"
+                    },
+                    value = communityStats?.let { "${it.points}" },
+                    chevron = true,
+                    leading = { MochiLucideIcon("coins") },
+                    onClick = onOpenPointsLedger,
+                )
             }
         }
 
@@ -966,7 +1035,7 @@ private fun AccountManagementScreen(
             item(key = "acc_empty") {
                 MochiEmptyState(
                     title = "尚未登录任何账号",
-                    message = "登录风梨通行证账号后，可在本页管理多个账号并一键切换。",
+                    message = "登录风梨社区账号后，可在本页管理多个账号并一键切换。",
                     icon = { MochiLucideIcon("users", size = 36.dp) },
                     action = {
                         MochiButton(onClick = onAddAccount) {
@@ -1664,7 +1733,13 @@ private fun HistoryScreen(
 }
 
 private fun routeTitle(route: String): String = when (route) {
-    RouteHome -> "风梨通行证"
+    RouteHome -> "风梨社区"
+    RouteBoard -> "社区栏目"
+    RoutePostDetail -> "帖子详情"
+    RouteComposer -> "发布帖子"
+    RouteCheckIn -> "每日签到"
+    RouteLevelGrowth -> "等级成长"
+    RoutePointsLedger -> "积分明细"
     RouteAccounts -> "账号管理"
     RouteProfile -> "编辑资料"
     RouteSecurity -> "账号安全"

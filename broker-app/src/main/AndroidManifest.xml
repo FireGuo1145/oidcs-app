@@ -13,7 +13,7 @@
 
     <application
         android:allowBackup="false"
-        android:label="风梨通行证"
+        android:label="风梨社区"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:usesCleartextTraffic="true">
@@ -47,6 +47,12 @@
         <!-- 专用人机验证内嵌页 -->
         <activity
             android:name=".CaptchaWebViewActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- 隔离外链内置浏览器（严禁携带任何登录 Cookie） -->
+        <activity
+            android:name=".ExternalLinkWebViewActivity"
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
 
