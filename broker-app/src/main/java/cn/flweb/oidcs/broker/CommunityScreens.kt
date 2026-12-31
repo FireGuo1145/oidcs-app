@@ -77,6 +77,7 @@ fun CommunityHomeTab(
     onOpenQrScan: () -> Unit,
     onOpenBoard: (CommunityBoard) -> Unit,
     onOpenPost: (String) -> Unit,
+    onOpenUserProfile: (String) -> Unit = {},
     onOpenComposer: () -> Unit,
     onToast: (String) -> Unit,
 ) {
@@ -232,6 +233,7 @@ fun CommunityHomeTab(
                         CommunityPostCard(
                             post = post,
                             api = api,
+                            onAuthorClick = onOpenUserProfile,
                             onClick = { onOpenPost(post.id) },
                         )
                     }
@@ -245,6 +247,7 @@ fun CommunityHomeTab(
 fun CommunityPostCard(
     post: CommunityPost,
     api: OidcsApiClient,
+    onAuthorClick: (String) -> Unit = {},
     onClick: () -> Unit,
 ) {
     val excerpt = remember(post.content) { stripMarkdownExcerpt(post.content) }
@@ -259,32 +262,39 @@ fun CommunityPostCard(
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // 作者头栏
+        // 作者头栏（点击作者进入用户主页）
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            BrokerAvatar(
-                avatarUrl = post.authorAvatarUrl,
-                initials = PkceUtils.initialsOf(post.authorUsername.ifBlank { post.authorUid }),
-                size = 30.dp,
-                api = api,
-            )
             Row(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable { if (post.authorUid.isNotBlank()) onAuthorClick(post.authorUid) },
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(
-                    text = post.authorUsername.ifBlank { post.authorUid },
-                    style = MochiTheme.textStyles.subhead.copy(fontWeight = FontWeight.Medium),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                BrokerAvatar(
+                    avatarUrl = post.authorAvatarUrl,
+                    initials = PkceUtils.initialsOf(post.authorUsername.ifBlank { post.authorUid }),
+                    size = 30.dp,
+                    api = api,
                 )
-                LevelBadgePill(level = post.authorLevel)
-                if (post.authorIsAdmin) {
-                    SmallTagPill("管理", MochiTheme.colorScheme.primary)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Text(
+                        text = post.authorUsername.ifBlank { post.authorUid },
+                        style = MochiTheme.textStyles.subhead.copy(fontWeight = FontWeight.Medium),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    LevelBadgePill(level = post.authorLevel)
+                    if (post.authorIsAdmin) {
+                        SmallTagPill("管理", MochiTheme.colorScheme.primary)
+                    }
                 }
             }
             if (post.pinned) {
@@ -402,6 +412,7 @@ fun BoardDetailScreen(
     api: OidcsApiClient,
     navigationIcon: @Composable () -> Unit,
     onOpenPost: (String) -> Unit,
+    onOpenUserProfile: (String) -> Unit = {},
     onOpenComposerForBoard: (String) -> Unit,
     onToast: (String) -> Unit,
 ) {
@@ -531,6 +542,7 @@ fun BoardDetailScreen(
                         CommunityPostCard(
                             post = post,
                             api = api,
+                            onAuthorClick = onOpenUserProfile,
                             onClick = { onOpenPost(post.id) },
                         )
                     }
@@ -582,6 +594,7 @@ fun PostDetailScreen(
     onBack: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenComposer: () -> Unit,
+    onOpenUserProfile: (String) -> Unit = {},
     onEditPost: (CommunityPost) -> Unit,
     onRequireLogin: () -> Unit,
     onDeleted: () -> Unit,
@@ -778,37 +791,45 @@ fun PostDetailScreen(
                             }
                         }
 
-                        // 作者行 + 关注按钮
+                        // 作者行 + 关注按钮（点击作者进入用户主页）
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            BrokerAvatar(
-                                avatarUrl = post.authorAvatarUrl,
-                                initials = PkceUtils.initialsOf(post.authorUsername),
-                                size = 40.dp,
-                                api = api,
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Text(
-                                        text = post.authorUsername,
-                                        style = MochiTheme.textStyles.body.copy(fontWeight = FontWeight.SemiBold),
-                                    )
-                                    LevelBadgePill(level = post.authorLevel)
-                                    if (post.authorIsAdmin) {
-                                        SmallTagPill("管理", MochiTheme.colorScheme.primary)
-                                    }
-                                }
-                                Text(
-                                    text = "${formatShortDate(post.createdAt)} · ${post.categoryName}",
-                                    style = MochiTheme.textStyles.bodySmall,
-                                    color = MochiTheme.colorScheme.onSurfaceVariant,
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { if (post.authorUid.isNotBlank()) onOpenUserProfile(post.authorUid) },
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                BrokerAvatar(
+                                    avatarUrl = post.authorAvatarUrl,
+                                    initials = PkceUtils.initialsOf(post.authorUsername),
+                                    size = 40.dp,
+                                    api = api,
                                 )
+                                Column {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Text(
+                                            text = post.authorUsername,
+                                            style = MochiTheme.textStyles.body.copy(fontWeight = FontWeight.SemiBold),
+                                        )
+                                        LevelBadgePill(level = post.authorLevel)
+                                        if (post.authorIsAdmin) {
+                                            SmallTagPill("管理", MochiTheme.colorScheme.primary)
+                                        }
+                                    }
+                                    Text(
+                                        text = "${formatShortDate(post.createdAt)} · ${post.categoryName}",
+                                        style = MochiTheme.textStyles.bodySmall,
+                                        color = MochiTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
                             if (activeAccount == null || activeAccount.user.uid != post.authorUid) {
                                 val following = post.authorFollowing
@@ -975,25 +996,32 @@ fun PostDetailScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                BrokerAvatar(
-                                    avatarUrl = rep.authorAvatarUrl,
-                                    initials = PkceUtils.initialsOf(rep.authorUsername),
-                                    size = 34.dp,
-                                    api = api,
-                                )
                                 Row(
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clickable { if (rep.authorUid.isNotBlank()) onOpenUserProfile(rep.authorUid) },
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    Text(
-                                        text = rep.authorUsername,
-                                        style = MochiTheme.textStyles.subhead.copy(fontWeight = FontWeight.Medium),
+                                    BrokerAvatar(
+                                        avatarUrl = rep.authorAvatarUrl,
+                                        initials = PkceUtils.initialsOf(rep.authorUsername),
+                                        size = 34.dp,
+                                        api = api,
                                     )
-                                    if (rep.authorUid == post.authorUid) {
-                                        SmallTagPill("楼主", MochiTheme.colorScheme.primary)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    ) {
+                                        Text(
+                                            text = rep.authorUsername,
+                                            style = MochiTheme.textStyles.subhead.copy(fontWeight = FontWeight.Medium),
+                                        )
+                                        if (rep.authorUid == post.authorUid) {
+                                            SmallTagPill("楼主", MochiTheme.colorScheme.primary)
+                                        }
+                                        LevelBadgePill(level = rep.authorLevel)
                                     }
-                                    LevelBadgePill(level = rep.authorLevel)
                                 }
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,

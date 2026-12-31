@@ -92,6 +92,7 @@ private const val RouteComposer = "composer"
 private const val RouteSearch = "search"
 private const val RouteFavorites = "favorites"
 private const val RouteFollows = "follows"
+private const val RouteUserProfile = "user_profile"
 private const val RouteDrafts = "drafts"
 private const val RouteBrowsingHistory = "browsing_history"
 private const val RouteAdminReview = "admin_review"
@@ -151,7 +152,9 @@ private fun BrokerAppRoot(store: BrokerStore, api: OidcsApiClient) {
     var composerInitialBoardId by remember { mutableStateOf("") }
     var editingPost by remember { mutableStateOf<CommunityPost?>(null) }
     var editingDraft by remember { mutableStateOf<DraftPost?>(null) }
+    var followTargetUid by remember { mutableStateOf("me") }
     var followInitialTab by remember { mutableStateOf(0) }
+    var selectedProfileUid by remember { mutableStateOf("") }
     var communityStats by remember { mutableStateOf<CommunityMeStats?>(null) }
 
     val activeAccount = accounts.firstOrNull { it.user.uid == activeUid } ?: accounts.firstOrNull()
@@ -257,6 +260,10 @@ private fun BrokerAppRoot(store: BrokerStore, api: OidcsApiClient) {
                                 selectedPostId = postId
                                 nav.push(RoutePostDetail)
                             },
+                            onOpenUserProfile = { uid ->
+                                selectedProfileUid = uid
+                                nav.push(RouteUserProfile)
+                            },
                             onOpenComposer = {
                                 if (activeAccount == null) {
                                     toast.show("发帖请先登录账号")
@@ -308,10 +315,12 @@ private fun BrokerAppRoot(store: BrokerStore, api: OidcsApiClient) {
                             onOpenPointsLedger = { nav.push(RoutePointsLedger) },
                             onOpenFavorites = { nav.push(RouteFavorites) },
                             onOpenFollowers = {
+                                followTargetUid = "me"
                                 followInitialTab = 0
                                 nav.push(RouteFollows)
                             },
                             onOpenFollowing = {
+                                followTargetUid = "me"
                                 followInitialTab = 1
                                 nav.push(RouteFollows)
                             },
@@ -321,6 +330,10 @@ private fun BrokerAppRoot(store: BrokerStore, api: OidcsApiClient) {
                             onOpenPost = { postId ->
                                 selectedPostId = postId
                                 nav.push(RoutePostDetail)
+                            },
+                            onOpenUserProfile = { uid ->
+                                selectedProfileUid = uid
+                                nav.push(RouteUserProfile)
                             },
                             onOpenComposer = {
                                 if (activeAccount == null) {
@@ -381,12 +394,38 @@ private fun BrokerAppRoot(store: BrokerStore, api: OidcsApiClient) {
                 )
 
                 RouteFollows -> FollowListScreen(
+                    targetUid = followTargetUid,
                     initialTab = followInitialTab,
                     activeAccount = activeAccount,
                     store = store,
                     api = api,
                     navigationIcon = back,
                     onRequireLogin = { launchWebViewLogin(true) },
+                    onOpenUserProfile = { uid ->
+                        selectedProfileUid = uid
+                        nav.push(RouteUserProfile)
+                    },
+                    onAccountUpdated = { reloadLocal() },
+                    onToast = { toast.show(it) },
+                )
+
+                RouteUserProfile -> UserProfileScreen(
+                    serverUrl = serverUrl,
+                    targetUid = selectedProfileUid,
+                    activeAccount = activeAccount,
+                    store = store,
+                    api = api,
+                    navigationIcon = back,
+                    onRequireLogin = { launchWebViewLogin(true) },
+                    onOpenPost = { postId ->
+                        selectedPostId = postId
+                        nav.push(RoutePostDetail)
+                    },
+                    onOpenUserFollows = { uid, initialTab ->
+                        followTargetUid = uid
+                        followInitialTab = initialTab
+                        nav.push(RouteFollows)
+                    },
                     onAccountUpdated = { reloadLocal() },
                     onToast = { toast.show(it) },
                 )
@@ -435,6 +474,10 @@ private fun BrokerAppRoot(store: BrokerStore, api: OidcsApiClient) {
                                 selectedPostId = postId
                                 nav.push(RoutePostDetail)
                             },
+                            onOpenUserProfile = { uid ->
+                                selectedProfileUid = uid
+                                nav.push(RouteUserProfile)
+                            },
                             onOpenComposerForBoard = { bId ->
                                 if (activeAccount == null) {
                                     toast.show("发帖请先登录账号")
@@ -470,6 +513,10 @@ private fun BrokerAppRoot(store: BrokerStore, api: OidcsApiClient) {
                             composerInitialBoardId = ""
                             nav.push(RouteComposer)
                         }
+                    },
+                    onOpenUserProfile = { uid ->
+                        selectedProfileUid = uid
+                        nav.push(RouteUserProfile)
                     },
                     onEditPost = { p ->
                         editingPost = p
@@ -2169,6 +2216,7 @@ private fun routeTitle(route: String): String = when (route) {
     RouteSearch -> "搜索帖子"
     RouteFavorites -> "我的收藏"
     RouteFollows -> "关注与粉丝"
+    RouteUserProfile -> "用户主页"
     RouteDrafts -> "我的草稿"
     RouteBrowsingHistory -> "浏览记录"
     RouteAdminReview -> "审核中心"

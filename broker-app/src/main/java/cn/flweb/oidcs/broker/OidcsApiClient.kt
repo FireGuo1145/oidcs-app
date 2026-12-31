@@ -718,6 +718,19 @@ class OidcsApiClient {
         }
     }
 
+    suspend fun fetchUserProfile(
+        serverUrl: String,
+        targetUid: String,
+        accessToken: String = "",
+    ): CommunityUserProfile = withContext(Dispatchers.IO) {
+        val base = BrokerStore.normalizeServerUrl(serverUrl)
+        val builder = Request.Builder()
+            .url("$base/api/broker/community/users/${URLEncoder.encode(targetUid, "UTF-8")}/profile")
+            .get()
+        if (accessToken.isNotBlank()) builder.header("Authorization", "Bearer $accessToken")
+        json.decodeFromString<CommunityUserProfile>(execute(builder.build()))
+    }
+
     suspend fun toggleFollow(account: BrokerAccount, store: BrokerStore, targetUid: String): Pair<Pair<Boolean, Int>, BrokerAccount> {
         return withAutoRefresh(account, store) { active ->
             val req = Request.Builder()

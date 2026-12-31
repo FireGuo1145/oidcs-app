@@ -246,6 +246,21 @@ data class CommunityFollowUser(
 )
 
 @Serializable
+data class CommunityUserProfile(
+    val uid: String = "",
+    val username: String = "",
+    @SerialName("avatar_url") val avatarUrl: String = "",
+    val signature: String = "",
+    val level: Int = 1,
+    @SerialName("is_admin") val isAdmin: Boolean = false,
+    @SerialName("follower_count") val followerCount: Int = 0,
+    @SerialName("following_count") val followingCount: Int = 0,
+    @SerialName("post_count") val postCount: Int = 0,
+    @SerialName("is_following") val isFollowing: Boolean = false,
+    @SerialName("is_self") val isSelf: Boolean = false,
+)
+
+@Serializable
 data class CommunityReport(
     val id: String = "",
     @SerialName("reporter_uid") val reporterUid: String = "",

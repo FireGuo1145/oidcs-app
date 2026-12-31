@@ -20,9 +20,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import ui.feice.mochi.basic.MochiBarIconButton
@@ -194,18 +196,224 @@ fun FavoritesScreen(
 }
 
 @Composable
+fun UserProfileScreen(
+    serverUrl: String,
+    targetUid: String,
+    activeAccount: BrokerAccount?,
+    store: BrokerStore,
+    api: OidcsApiClient,
+    navigationIcon: @Composable () -> Unit,
+    onRequireLogin: () -> Unit,
+    onOpenPost: (String) -> Unit,
+    onOpenUserFollows: (String, Int) -> Unit,
+    onAccountUpdated: () -> Unit,
+    onToast: (String) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var profile by remember(targetUid) { mutableStateOf<CommunityUserProfile?>(null) }
+    var posts by remember(targetUid) { mutableStateOf<List<CommunityPost>>(emptyList()) }
+    var loading by remember(targetUid) { mutableStateOf(true) }
+
+    LaunchedEffect(targetUid, activeAccount?.user?.uid) {
+        loading = true
+        runCatching {
+            val prof = api.fetchUserProfile(serverUrl, targetUid, activeAccount?.accessToken.orEmpty())
+            val list = api.fetchCommunityPosts(serverUrl = serverUrl, authorUid = targetUid, accessToken = activeAccount?.accessToken.orEmpty())
+            prof to list
+        }.onSuccess { (prof, list) ->
+            profile = prof
+            posts = list
+        }.onFailure { onToast("加载用户主页失败：${it.message}") }
+        loading = false
+    }
+
+    val p = profile
+    MochiLazyCompactTitleScaffold(
+        title = p?.username?.ifBlank { p.uid } ?: "用户主页",
+        navigationIcon = navigationIcon,
+    ) {
+        if (loading && p == null) {
+            item(key = "up_loading") {
+                MochiEmptyState(
+                    title = "正在加载主页…",
+                    message = "",
+                    icon = { MochiLucideIcon("user", size = 36.dp) },
+                )
+            }
+            return@MochiLazyCompactTitleScaffold
+        }
+
+        if (p != null) {
+            item(key = "up_header") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(MochiTheme.colorScheme.surface)
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        BrokerAvatar(
+                            avatarUrl = p.avatarUrl,
+                            initials = PkceUtils.initialsOf(p.username.ifBlank { p.uid }),
+                            size = 62.dp,
+                            api = api,
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = p.username.ifBlank { p.uid },
+                                    style = MochiTheme.textStyles.titleLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color(0xFF2563EB).copy(alpha = 0.14f))
+                                        .padding(horizontal = 6.dp, vertical = 1.dp),
+                                ) {
+                                    Text(
+                                        text = "Lv.${p.level}",
+                                        style = MochiTheme.textStyles.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = Color(0xFF2563EB),
+                                    )
+                                }
+                            }
+                            Text(
+                                text = p.signature.ifBlank { "这个人很懒，还没有写签名" },
+                                style = MochiTheme.textStyles.bodySmall,
+                                color = MochiTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (!p.isSelf) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(
+                                        if (p.isFollowing) MochiTheme.colorScheme.surfaceVariant
+                                        else MochiTheme.colorScheme.primary,
+                                    )
+                                    .clickable {
+                                        val acc = activeAccount
+                                        if (acc == null) {
+                                            onRequireLogin()
+                                            return@clickable
+                                        }
+                                        scope.launch {
+                                            runCatching { api.toggleFollow(acc, store, p.uid) }
+                                                .onSuccess { (res, updatedAcc) ->
+                                                    store.upsertAccount(updatedAcc)
+                                                    onAccountUpdated()
+                                                    profile = p.copy(isFollowing = res.first, followerCount = res.second)
+                                                    onToast(if (res.first) "已关注" else "已取消关注")
+                                                }
+                                                .onFailure { onToast("操作失败：${it.message}") }
+                                        }
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                            ) {
+                                Text(
+                                    text = if (p.isFollowing) "已关注" else "关注",
+                                    style = MochiTheme.textStyles.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = if (p.isFollowing) MochiTheme.colorScheme.onSurfaceVariant else MochiTheme.colorScheme.onPrimary,
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                    ) {
+                        UserStatTile("${p.followingCount}", "关注") { onOpenUserFollows(p.uid, 1) }
+                        UserStatTile("${p.followerCount}", "粉丝") { onOpenUserFollows(p.uid, 0) }
+                        UserStatTile("${p.postCount}", "帖子") {}
+                    }
+                }
+            }
+
+            item(key = "up_posts_title") {
+                Text(
+                    text = "TA 的帖子 (${posts.size})",
+                    style = MochiTheme.textStyles.navTitle.copy(fontWeight = FontWeight.Bold),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            }
+
+            if (posts.isEmpty()) {
+                item(key = "up_posts_empty") {
+                    MochiEmptyState(
+                        title = "暂无公开发布的帖子",
+                        message = "",
+                        icon = { MochiLucideIcon("file-text", size = 32.dp) },
+                    )
+                }
+            } else {
+                item(key = "up_posts_list") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        posts.forEach { post ->
+                            CommunityPostCard(
+                                post = post,
+                                api = api,
+                                onClick = { onOpenPost(post.id) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UserStatTile(value: String, label: String, onClick: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(text = value, style = MochiTheme.textStyles.navTitle.copy(fontWeight = FontWeight.Bold))
+        Text(text = label, style = MochiTheme.textStyles.bodySmall, color = MochiTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
 fun FollowListScreen(
+    targetUid: String = "me",
     initialTab: Int, // 0 = 粉丝, 1 = 关注
     activeAccount: BrokerAccount?,
     store: BrokerStore,
     api: OidcsApiClient,
     navigationIcon: @Composable () -> Unit,
     onRequireLogin: () -> Unit,
+    onOpenUserProfile: (String) -> Unit,
     onAccountUpdated: () -> Unit,
     onToast: (String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var tab by remember { mutableIntStateOf(initialTab) }
+    var tab by remember(targetUid, initialTab) { mutableIntStateOf(initialTab) }
     var users by remember { mutableStateOf<List<CommunityFollowUser>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
 
@@ -217,7 +425,7 @@ fun FollowListScreen(
         loading = true
         scope.launch {
             runCatching {
-                if (tab == 0) api.fetchFollowers(acc, store, "me") else api.fetchFollowing(acc, store, "me")
+                if (tab == 0) api.fetchFollowers(acc, store, targetUid) else api.fetchFollowing(acc, store, targetUid)
             }.onSuccess { (list, updatedAcc) ->
                 store.upsertAccount(updatedAcc)
                 onAccountUpdated()
@@ -227,12 +435,12 @@ fun FollowListScreen(
         }
     }
 
-    LaunchedEffect(activeAccount?.user?.uid, tab) {
+    LaunchedEffect(activeAccount?.user?.uid, targetUid, tab) {
         load()
     }
 
     MochiLazyCompactTitleScaffold(
-        title = if (tab == 0) "粉丝列表" else "我的关注",
+        title = if (tab == 0) "粉丝列表" else "关注列表",
         navigationIcon = navigationIcon,
     ) {
         if (activeAccount == null) {
@@ -269,32 +477,69 @@ fun FollowListScreen(
             }
         } else {
             item(key = "follow_users") {
-                MochiListSection(header = if (tab == 0) "粉丝 (${users.size})" else "关注 (${users.size})") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     users.forEach { u ->
-                        MochiListRow(
-                            title = u.username.ifBlank { u.uid },
-                            subtitle = "Lv.${u.level}",
-                            value = if (u.isFollowing) "已关注" else "关注",
-                            leading = {
-                                BrokerAvatar(
-                                    avatarUrl = u.avatarUrl,
-                                    initials = PkceUtils.initialsOf(u.username.ifBlank { u.uid }),
-                                    size = 36.dp,
-                                    api = api,
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(MochiTheme.colorScheme.surface)
+                                .clickable { onOpenUserProfile(u.uid) }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            BrokerAvatar(
+                                avatarUrl = u.avatarUrl,
+                                initials = PkceUtils.initialsOf(u.username.ifBlank { u.uid }),
+                                size = 40.dp,
+                                api = api,
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = u.username.ifBlank { u.uid },
+                                    style = MochiTheme.textStyles.body.copy(fontWeight = FontWeight.Medium),
                                 )
-                            },
-                            onClick = {
-                                scope.launch {
-                                    runCatching { api.toggleFollow(activeAccount, store, u.uid) }
-                                        .onSuccess { (_, updatedAcc) ->
-                                            store.upsertAccount(updatedAcc)
-                                            onAccountUpdated()
-                                            load()
+                                Text(
+                                    text = "Lv.${u.level}",
+                                    style = MochiTheme.textStyles.bodySmall,
+                                    color = MochiTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (u.uid != activeAccount.user.uid) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(
+                                            if (u.isFollowing) MochiTheme.colorScheme.surfaceVariant
+                                            else MochiTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                        )
+                                        .clickable {
+                                            scope.launch {
+                                                runCatching { api.toggleFollow(activeAccount, store, u.uid) }
+                                                    .onSuccess { (_, updatedAcc) ->
+                                                        store.upsertAccount(updatedAcc)
+                                                        onAccountUpdated()
+                                                        load()
+                                                    }
+                                                    .onFailure { onToast("操作失败：${it.message}") }
+                                            }
                                         }
-                                        .onFailure { onToast("操作失败：${it.message}") }
+                                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                                ) {
+                                    Text(
+                                        text = if (u.isFollowing) "已关注" else "关注",
+                                        style = MochiTheme.textStyles.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                        color = if (u.isFollowing) MochiTheme.colorScheme.onSurfaceVariant else MochiTheme.colorScheme.primary,
+                                    )
                                 }
-                            },
-                        )
+                            }
+                        }
                     }
                 }
             }
