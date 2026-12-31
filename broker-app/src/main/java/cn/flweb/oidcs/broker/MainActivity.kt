@@ -331,10 +331,6 @@ private fun BrokerAppRoot(store: BrokerStore, api: OidcsApiClient) {
                                 selectedPostId = postId
                                 nav.push(RoutePostDetail)
                             },
-                            onOpenUserProfile = { uid ->
-                                selectedProfileUid = uid
-                                nav.push(RouteUserProfile)
-                            },
                             onOpenComposer = {
                                 if (activeAccount == null) {
                                     toast.show("发帖请先登录账号")
@@ -376,6 +372,10 @@ private fun BrokerAppRoot(store: BrokerStore, api: OidcsApiClient) {
                         selectedPostId = postId
                         nav.push(RoutePostDetail)
                     },
+                    onOpenUserProfile = { uid ->
+                        selectedProfileUid = uid
+                        nav.push(RouteUserProfile)
+                    },
                     onToast = { toast.show(it) },
                 )
 
@@ -388,6 +388,10 @@ private fun BrokerAppRoot(store: BrokerStore, api: OidcsApiClient) {
                     onOpenPost = { postId ->
                         selectedPostId = postId
                         nav.push(RoutePostDetail)
+                    },
+                    onOpenUserProfile = { uid ->
+                        selectedProfileUid = uid
+                        nav.push(RouteUserProfile)
                     },
                     onAccountUpdated = { reloadLocal() },
                     onToast = { toast.show(it) },

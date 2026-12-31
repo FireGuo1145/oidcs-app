@@ -47,6 +47,7 @@ fun CommunitySearchScreen(
     api: OidcsApiClient,
     navigationIcon: @Composable () -> Unit,
     onOpenPost: (String) -> Unit,
+    onOpenUserProfile: (String) -> Unit = {},
     onToast: (String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -115,6 +116,7 @@ fun CommunitySearchScreen(
                             post = post,
                             api = api,
                             onClick = { onOpenPost(post.id) },
+                            onAuthorClick = onOpenUserProfile,
                         )
                     }
                 }
@@ -131,6 +133,7 @@ fun FavoritesScreen(
     navigationIcon: @Composable () -> Unit,
     onRequireLogin: () -> Unit,
     onOpenPost: (String) -> Unit,
+    onOpenUserProfile: (String) -> Unit = {},
     onAccountUpdated: () -> Unit,
     onToast: (String) -> Unit,
 ) {
@@ -187,6 +190,7 @@ fun FavoritesScreen(
                             post = post,
                             api = api,
                             onClick = { onOpenPost(post.id) },
+                            onAuthorClick = onOpenUserProfile,
                         )
                     }
                 }
